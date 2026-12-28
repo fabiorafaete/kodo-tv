@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feat_channel_playback_state_idle">Parado</string>
+    <string name="feat_channel_playback_state_buffering">Carregando</string>
+    <string name="feat_channel_playback_state_ready">Pronto</string>
+    <string name="feat_channel_playback_state_ended">Concluído</string>
+    <string name="feat_channel_tooltip_on_back_pressed">Voltar</string>
+    <string name="feat_channel_tooltip_mute">Mudo</string>
+    <string name="feat_channel_tooltip_unmute">Ativar som</string>
+    <string name="feat_channel_tooltip_favourite">Favoritar</string>
+    <string name="feat_channel_tooltip_unfavourite">Desfavoritar</string>
+    <string name="feat_channel_tooltip_download">Baixar</string>
+    <string name="feat_channel_tooltip_stop_download">Parar de baixar</string>
+    <string name="feat_channel_tooltip_cast">Transmitir para a TV</string>
+    <string name="feat_channel_tooltip_enter_pip_mode">Janela flutuante</string>
+    <string name="feat_channel_tooltip_screen_rotating">Rotação da tela</string>
+    <string name="feat_channel_tooltip_choose_format">Qualidade, áudio e legendas</string>
+    <string name="feat_channel_dialog_dlna_devices">Escolha a TV</string>
+    <string name="feat_channel_dialog_choose_tracks">Qualidade, áudio e legendas</string>
+    <string name="feat_channel_open_in_external_app">Abrir em outro app</string>
+    <string name="feat_channel_tooltip_open_panel">Abrir painel</string>
+    <string name="feat_channel_track_type_audio">Áudio</string>
+    <string name="feat_channel_track_type_video">Vídeo</string>
+    <string name="feat_channel_track_type_text">Legendas</string>
+    <string name="feat_channel_track_type_other">Outro</string>
+    <string name="feat_channel_track_unknown">Faixa desconhecida</string>
+    <string name="feat_channel_cw_position_title">Parou em %s</string>
+    <string name="feat_channel_cw_position_button">Retomar</string>
+    <string name="feat_channel_playback_state_paused">Pausado</string>
+    <string name="feat_channel_playback_state_playing">Reproduzindo</string>
+    <string name="feat_channel_playback_state_live">Ao vivo</string>
+    <string name="feat_channel_playback_state_reconnecting">Reconectando</string>
+    <string name="feat_channel_playback_error">Não foi possível reproduzir. Código %1$d</string>
+    <string name="feat_channel_cd_rewind">Voltar 10 segundos</string>
+    <string name="feat_channel_cd_forward">Avançar 10 segundos</string>
+    <string name="feat_channel_cd_enter_fullscreen">Tela cheia</string>
+    <string name="feat_channel_cd_exit_fullscreen">Sair da tela cheia</string>
+    <string name="feat_channel_cd_progress">Progresso do vídeo</string>
+    <string name="feat_channel_cd_volume">Volume em %1$d por cento</string>
+    <string name="feat_channel_cd_volume_up">Aumentar volume</string>
+    <string name="feat_channel_cd_volume_down">Diminuir volume</string>
+</resources>

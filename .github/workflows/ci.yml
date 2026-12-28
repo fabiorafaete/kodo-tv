@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare the submodules
+        run: tools/prepare.sh
+      - uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: >
+          ./gradlew
+          :data:testDebugUnitTest
+          :business:setting:testDebugUnitTest
+          :business:playlist-configuration:testDebugUnitTest
+          :i18n:testDebugUnitTest
+          :app:smartphone:testDebugUnitTest
+      - name: Build
+        run: ./gradlew :app:smartphone:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kodo-tv-debug
+          path: app/smartphone/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+  tv-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked

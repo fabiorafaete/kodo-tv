@@ -1,0 +1,69 @@
+name: Release
+
+# Push a tag such as v1.0.1, equal to versionName in app/smartphone/build.gradle.kts.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare the submodules
+        run: tools/prepare.sh
+      - uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Read the version
+        id: version
+        run: |
+          file=app/smartphone/build.gradle.kts
+          name=$(sed -nE 's/^ *versionName = "(.*)"/\1/p' "$file")
+          code=$(sed -nE 's/^ *versionCode = ([0-9]+)/\1/p' "$file")
+          if [ "v$name" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but versionName is $name"
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Take the keys out of the secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$UPDATE_PRIVATE_KEY" ]; then
+            echo "::error::Run tools/set-github-secrets.sh first"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          printf '%s\n' "$UPDATE_PRIVATE_KEY" > "$RUNNER_TEMP/update.pem"
+      - name: Build
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/release.p12
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: >
+          ./gradlew :app:smartphone:assembleRelease --no-configuration-cache
+          -PkodoUpdateUrl=https://github.com/${{ github.repository }}/releases/latest/download
+      - name: Sign the update notice
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          mkdir dist
+          cp app/smartphone/build/outputs/apk/release/*.apk "dist/kodo-tv-$NAME.apk"
+          tools/create-update-manifest.sh "dist/kodo-tv-$NAME.apk" "$CODE" "$NAME" "$RUNNER_TEMP/update.pem"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Kodo TV ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Remove the keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12" "$RUNNER_TEMP/update.pem"

@@ -1,0 +1,18 @@
+@file:Suppress("unused")
+package com.m3u.core.foundation.util.basic
+
+import androidx.compose.ui.text.capitalize
+import androidx.compose.ui.text.intl.Locale
+
+fun String.title(): String {
+    return this.capitalize(Locale.current)
+}
+
+fun String.startsWithAny(vararg prefix: String, ignoreCase: Boolean = false): Boolean {
+    return prefix.any { startsWith(it, ignoreCase) }
+}
+
+fun String.startWithHttpScheme(): Boolean = startsWithAny(
+    "http://", "https://",
+    ignoreCase = true
+)

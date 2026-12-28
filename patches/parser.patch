@@ -1,0 +1,206 @@
+diff --git a/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt b/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt
+index e734dd5..6f9bbc5 100644
+--- a/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt
++++ b/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt
+@@ -1,60 +1,130 @@
+ package dev.oxyroid.parser.xtream
+ 
++import kotlinx.serialization.ExperimentalSerializationApi
++import kotlinx.serialization.KSerializer
+ import kotlinx.serialization.SerialName
+ import kotlinx.serialization.Serializable
++import kotlinx.serialization.descriptors.PrimitiveKind
++import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
++import kotlinx.serialization.descriptors.SerialDescriptor
++import kotlinx.serialization.encoding.Decoder
++import kotlinx.serialization.encoding.Encoder
++import kotlinx.serialization.json.JsonDecoder
++import kotlinx.serialization.json.JsonNull
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.contentOrNull
++
++object FlexibleStringSerializer : KSerializer<String?> {
++    override val descriptor: SerialDescriptor =
++        PrimitiveSerialDescriptor("FlexibleString", PrimitiveKind.STRING)
++
++    override fun deserialize(decoder: Decoder): String? {
++        if (decoder is JsonDecoder) {
++            val el = decoder.decodeJsonElement()
++            if (el is JsonNull) return null
++            if (el is JsonPrimitive) return el.contentOrNull
++            return el.toString()
++        }
++        return decoder.decodeString()
++    }
++
++    @OptIn(ExperimentalSerializationApi::class)
++    override fun serialize(encoder: Encoder, value: String?) {
++        if (value == null) encoder.encodeNull() else encoder.encodeString(value)
++    }
++}
++
++object FlexibleIntSerializer : KSerializer<Int?> {
++    override val descriptor: SerialDescriptor =
++        PrimitiveSerialDescriptor("FlexibleInt", PrimitiveKind.INT)
++
++    override fun deserialize(decoder: Decoder): Int? {
++        if (decoder is JsonDecoder) {
++            val el = decoder.decodeJsonElement()
++            if (el is JsonNull) return null
++            if (el is JsonPrimitive) return el.contentOrNull?.trim()?.toIntOrNull()
++            return null
++        }
++        return decoder.decodeInt()
++    }
++
++    @OptIn(ExperimentalSerializationApi::class)
++    override fun serialize(encoder: Encoder, value: Int?) {
++        if (value == null) encoder.encodeNull() else encoder.encodeInt(value)
++    }
++}
+ 
+ sealed interface XtreamData
+ 
+ @Serializable
+ data class XtreamLive(
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("category_id")
+     val categoryId: Int?,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("epg_channel_id")
+     val epgChannelId: String?,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("name")
+     val name: String?,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("stream_icon")
+     val streamIcon: String?,
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("stream_id")
+     val streamId: Int?,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("stream_type")
+     val streamType: String?,
+ ) : XtreamData
+ 
+ @Serializable
+ data class XtreamVod(
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("category_id")
+     val categoryId: Int? = null,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("container_extension")
+     val containerExtension: String? = null,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("name")
+     val name: String? = null,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("stream_icon")
+     val streamIcon: String? = null,
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("stream_id")
+     val streamId: Int? = null,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("stream_type")
+     val streamType: String? = null,
+ ) : XtreamData
+ 
+ @Serializable
+ data class XtreamSerial(
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("category_id")
+     val categoryId: Int? = null,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("cover")
+     val cover: String? = null,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("name")
+     val name: String? = null,
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("series_id")
+     val seriesId: Int? = null,
+ ) : XtreamData
+ 
+ @Serializable
+ data class XtreamCategory(
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("category_id")
+     val categoryId: Int?,
++    @Serializable(with = FlexibleStringSerializer::class)
+     @SerialName("category_name")
+     val categoryName: String?,
++    @Serializable(with = FlexibleIntSerializer::class)
+     @SerialName("parent_id")
+     val parentId: Int?,
+ )
+@@ -77,28 +147,37 @@ data class XtreamInfo(
+ ) {
+     @Serializable
+     data class ServerInfo(
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("https_port")
+         val httpsPort: String? = null,
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("port")
+         val port: String? = null,
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("server_protocol")
+         val serverProtocol: String? = null,
+     )
+ 
+     @Serializable
+     data class UserInfo(
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("active_cons")
+         val activeCons: String? = null,
+         @SerialName("allowed_output_formats")
+         val allowedOutputFormats: List<String> = emptyList(),
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("created_at")
+         val createdAt: String? = null,
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("is_trial")
+         val isTrial: String? = null,
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("max_connections")
+         val maxConnections: String? = null,
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("status")
+         val status: String? = null,
++        @Serializable(with = FlexibleStringSerializer::class)
+         @SerialName("username")
+         val username: String? = null,
+     )
+diff --git a/xtream/src/test/kotlin/dev/oxyroid/parser/xtream/XtreamParserImplTest.kt b/xtream/src/test/kotlin/dev/oxyroid/parser/xtream/XtreamParserImplTest.kt
+index cd17b45..0a185d6 100644
+--- a/xtream/src/test/kotlin/dev/oxyroid/parser/xtream/XtreamParserImplTest.kt
++++ b/xtream/src/test/kotlin/dev/oxyroid/parser/xtream/XtreamParserImplTest.kt
+@@ -78,6 +78,28 @@ class XtreamParserImplTest {
+         }
+     }
+ 
++    @Test
++    fun realServer_parsesLiveVodAndSeries() {
++        // Needs a real account, so it only runs where these are set.
++        val server = System.getenv("XTREAM_TEST_URL") ?: return
++        val client = OkHttpClient.Builder()
++            .addInterceptor { chain ->
++                chain.proceed(chain.request().newBuilder().header("User-Agent", "KodoTV/1.0").build())
++            }
++            .build()
++        val parser = XtreamParserImpl(client)
++        val input = XtreamInput(
++            basicUrl = server,
++            username = System.getenv("XTREAM_TEST_USERNAME").orEmpty(),
++            password = System.getenv("XTREAM_TEST_PASSWORD").orEmpty(),
++            type = null,
++        )
++        val out = runBlockingOrThrow { parser.getXtreamOutput(input) }
++        assertTrue(out.liveCategories.isNotEmpty(), "liveCategories empty")
++        val items = parser.parse(input).take(10).toList()
++        assertTrue(items.isNotEmpty(), "parsed items empty")
++    }
++
+     @Test
+     fun createUrlHelpers_shouldGenerateExpectedEndpoints() {
+         val infoUrl = XtreamParser.createInfoUrl(

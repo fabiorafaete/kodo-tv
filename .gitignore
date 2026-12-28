@@ -1,0 +1,27 @@
+# Build output
+build/
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+/captures/
+/rust/target/
+__pycache__/
+*.pyc
+
+# This computer only
+/local.properties
+.DS_Store
+*.iml
+/.idea/*
+!/.idea/icon.png
+!/.idea/runConfigurations/
+/.claude/settings.local.json
+
+# Private keys never go to the repository. The public one is in config/.
+*.jks
+*.keystore
+*.p12
+*.p12.base64
+*.pem
+release-password.txt
