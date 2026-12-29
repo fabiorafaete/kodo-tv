@@ -4,6 +4,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
@@ -11,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import com.m3u.i18n.R.string
 import kotlin.time.Duration
 
@@ -18,7 +20,31 @@ internal object ChannelMaskUtils {
     @Composable
     fun playbackExceptionDisplayText(e: PlaybackException?): String = when (e) {
         null -> ""
-        else -> stringResource(string.feat_channel_playback_error, e.errorCode)
+        else -> stringResource(playbackExceptionMessage(e), e.errorCode)
+    }
+
+    @StringRes
+    fun playbackExceptionMessage(e: PlaybackException): Int = when (e.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            string.feat_channel_playback_error_network
+
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
+            val status = (e.cause as? InvalidResponseCodeException)?.responseCode
+            if (status == HTTP_BAD_GATEWAY) {
+                string.feat_channel_playback_error_silent
+            } else {
+                string.feat_channel_playback_error_refused
+            }
+        }
+
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+            string.feat_channel_playback_error_format
+
+        else -> string.feat_channel_playback_error
     }
 
     @Composable
@@ -80,6 +106,9 @@ internal object ChannelMaskUtils {
                 }
             }
         }
+
+    /** What the local server says when the provider did not answer or sent nothing. */
+    private const val HTTP_BAD_GATEWAY = 502
 
     private val Int.fixClockUnit: String
         get() = if (this < 10) "0$this"

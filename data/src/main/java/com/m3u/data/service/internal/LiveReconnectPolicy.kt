@@ -5,7 +5,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Decides when a live stream that was already playing deserves another try after a network failure. */
+/** Decides when a stream that was already playing deserves another try after a network failure. */
 internal class LiveReconnectPolicy(
     private val now: () -> Long = System::currentTimeMillis,
 ) {

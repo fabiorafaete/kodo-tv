@@ -35,4 +35,10 @@ class XtreamAccountLinkTest {
         assertEquals("http://tv.example.com:8080", "http://tv.example.com:8080/get.php?username=u".toXtreamServer())
         assertEquals("not an address", "not an address".toXtreamServer())
     }
+
+    @Test
+    fun `an https link has a plain http version`() {
+        assertEquals("http://h.example/get.php?a=1", "https://h.example/get.php?a=1".toPlainHttpOrNull())
+        assertNull("http://h.example/get.php".toPlainHttpOrNull())
+    }
 }

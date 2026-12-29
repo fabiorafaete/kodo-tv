@@ -13,14 +13,30 @@ of [Samsung](https://developer.samsung.com/smarttv/develop/guides/user-interacti
 and [LG](https://webostv.developer.lge.com/develop/guides/magic-remote). Each TV browser decides which
 keys it passes on; arrows, OK and Back are enough for everything.
 
-"Use on TV" is meant to go on with the phone's screen off. Android screen mirroring is different: its
-picture is the phone's screen, so it stops when the screen turns off, and the app only keeps the sound.
+"Use on TV" is meant to go on with the phone's screen off, and is the best way to do that.
+
+## Android screen mirroring
+
+While the phone mirrors its screen (Miracast, Smart View, Google Cast), the player gives the TV the video
+alone, through Android's `Presentation`, and the phone shows its controls. "Darken the phone's screen"
+turns the phone black at the lowest brightness: the picture stays on the TV and mirroring stays connected.
+
+The power button is another matter. Most phones turn mirrored displays off together with their own, and no
+app can prevent that. The player then goes on playing (wake lock and foreground service), so phones that keep
+mirroring with the screen off also keep the picture. If the TV disconnects, playback pauses.
 
 ## Samsung sets that ignore the address
 
 Sets with the renamed browser (`3202010022079`) accept the command that opens an address, but only
 older ones act on it. For the others the app opens the browser, points at its address bar and types
 the address, as the remote would. Whether the TV asks for the page decides if a way worked.
+
+## What shows up over the video
+
+Nothing, while it plays. A bar with the title shows while a video loads, and again only when the picture and
+the sound have really stopped. A lost connection is only acted on after everything already received has been
+played. The sound waits for the first picture, for up to four seconds, on browsers that count pictures. The
+message with "Try again" comes after the last attempt.
 
 ## Videos the TV's browser cannot play
 

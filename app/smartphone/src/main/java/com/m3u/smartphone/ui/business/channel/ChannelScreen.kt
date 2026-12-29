@@ -73,6 +73,8 @@ import kotlin.time.Duration.Companion.seconds
 fun ChannelRoute(
     modifier: Modifier = Modifier,
     viewModel: ChannelViewModel = hiltViewModel(),
+    isMirrored: Boolean = false,
+    onLeaveMirror: () -> Unit = {},
 ) {
     val openInExternalPlayerString = stringResource(string.feat_channel_open_in_external_app)
 
@@ -264,6 +266,8 @@ fun ChannelRoute(
                 onFavorite = viewModel::onFavorite,
                 maskState = maskState,
                 playerState = playerState,
+                isMirrored = isMirrored,
+                onLeaveMirror = onLeaveMirror,
                 playlist = playlist,
                 adjacentChannels = adjacentChannels,
                 channel = channel,
@@ -332,6 +336,8 @@ fun ChannelRoute(
 private fun ChannelPlayer(
     maskState: MaskState,
     playerState: PlayerState,
+    isMirrored: Boolean,
+    onLeaveMirror: () -> Unit,
     playlist: Playlist?,
     channel: Channel?,
     supportsDirectSharing: Boolean,
@@ -376,7 +382,8 @@ private fun ChannelPlayer(
     }
     Box(modifier) {
         val state = rememberPlayerState(
-            player = playerState.player,
+            // A player draws on one screen only: while mirroring, that is the TV.
+            player = playerState.player.takeUnless { isMirrored },
             clipMode = clipMode,
             // Paused, ended or casting: let the phone lock as usual.
             keepScreenOn = playerState.isPlaying ||
@@ -389,6 +396,10 @@ private fun ChannelPlayer(
                 .align { size: IntSize, space: IntSize, _ ->
                     onAlignment(size, space)
                 }
+        )
+        PlaybackLoadingBar(
+            state = playerState,
+            modifier = Modifier.align(Alignment.Center)
         )
         ChannelMask(
             adjacentChannels = adjacentChannels,
@@ -418,6 +429,14 @@ private fun ChannelPlayer(
             onSpeedEnd = { isSpeedingUp = false },
             onPaddingsChanged = onPaddingsChanged
         )
+
+        if (isMirrored && !isPanelExpanded) {
+            MirrorControls(
+                useVertical = useVertical,
+                onLeaveMirror = onLeaveMirror,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
 
         if (isSpeedingUp) {
             MaskGestureValuePanel(

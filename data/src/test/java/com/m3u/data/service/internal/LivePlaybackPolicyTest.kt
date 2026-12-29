@@ -3,8 +3,10 @@ package com.m3u.data.service.internal
 import androidx.media3.common.PlaybackException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 class LivePlaybackPolicyTest {
@@ -32,6 +34,12 @@ class LivePlaybackPolicyTest {
     fun `other failures are shown right away`() {
         val policy = LiveReconnectPolicy()
         assertNull(policy.nextDelay(PlaybackException.ERROR_CODE_DECODING_FAILED))
+    }
+
+    @Test
+    fun `only a quick refusal is worth asking again`() {
+        assertFalse(isFinalRefusal(waited = 1.seconds))
+        assertTrue(isFinalRefusal(waited = 20.seconds))
     }
 
     @Test

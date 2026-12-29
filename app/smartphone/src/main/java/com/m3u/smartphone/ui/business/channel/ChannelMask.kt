@@ -259,7 +259,9 @@ fun ChannelMask(
         val color by animateColorAsState(
             Color.Black.copy(alpha = if (currentIsPanelExpanded) 0f else 0.54f)
         )
-        val playStateDisplayText = if (playerState.isReconnecting) {
+        val playStateDisplayText = if (playerState.playerError != null) {
+            "" // The error says it all.
+        } else if (playerState.isReconnecting) {
             stringResource(string.feat_channel_playback_state_reconnecting)
         } else {
             ChannelMaskUtils.playStateDisplayText(playerState.playState)
@@ -529,9 +531,6 @@ fun ChannelMask(
                             text = exceptionDisplayText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.basicMarquee()
                         )
                     }
                 }

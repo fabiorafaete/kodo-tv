@@ -70,7 +70,15 @@
   #fill { height: 100%; width: 0; background: var(--accent); }
   #controls { margin-top: .8rem; }
   .ctl { font-size: 1rem; padding: .7rem 1.2rem; margin-right: .6rem; border-radius: 1.6rem; background: rgba(255,255,255,.14); border: .15rem solid transparent; }
-  #status { position: absolute; left: 0; right: 0; top: 46%; text-align: center; font-size: 1.3rem; text-shadow: 0 0 .5rem #000; }
+  #load { position: absolute; left: 50%; bottom: 9rem; width: 30rem; margin-left: -15rem; text-align: center; text-shadow: 0 0 .5rem #000; }
+  #loadName { font-size: 1.4rem; font-weight: 600; }
+  #loadTrack { position: relative; height: .4rem; margin: 1rem 0 .8rem; border-radius: .2rem; background: rgba(255,255,255,.25); overflow: hidden; }
+  #loadFill { position: absolute; left: 0; top: 0; width: 35%; height: 100%; border-radius: .2rem; background: var(--accent); animation: loading 1.4s linear infinite; }
+  @keyframes loading { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+  #status { font-size: 1.05rem; color: var(--muted); min-height: 1.5rem; }
+  #fail { position: absolute; left: 50%; top: 30%; width: 40rem; margin-left: -20rem; padding: 2.2rem; text-align: center; border-radius: 1rem; background: var(--surface); }
+  #fail h2 { font-size: 1.5rem; }
+  #failText { font-size: 1.1rem; line-height: 1.5; color: var(--muted); margin: .8rem 0 1.6rem; }
   #osd { position: absolute; right: 3rem; top: 2rem; z-index: 40; padding: .8rem 1.6rem; border-radius: .8rem; background: rgba(16,17,20,.94); text-align: right; }
   #osdNum { font-size: 2.6rem; font-weight: 700; color: var(--accent); }
   #toast { position: absolute; left: 50%; bottom: 3rem; margin-left: -18rem; width: 36rem; z-index: 60; padding: 1rem; text-align: center; border-radius: .8rem; background: var(--high); font-size: 1.05rem; }
@@ -102,7 +110,11 @@
 </div>
 <section id="player" class="hide" aria-label="Reprodutor">
   <video id="video" playsinline></video>
-  <div id="status" role="status" aria-live="polite"></div>
+  <div id="load" class="hide"><div id="loadName" class="cut"></div><div id="loadTrack" aria-hidden="true"><div id="loadFill"></div></div><div id="status" role="status" aria-live="polite"></div></div>
+  <div id="fail" class="hide" role="alertdialog" aria-labelledby="failTitle" aria-describedby="failText">
+    <h2 id="failTitle">Não foi possível reproduzir</h2><p id="failText"></p>
+    <button class="ctl" data-act="again">Tentar de novo</button><button class="ctl" data-act="close">Voltar</button>
+  </div>
   <div id="hud">
     <div id="nowTitle" class="cut"></div>
     <div id="nowSub" class="sub cut"></div>
@@ -410,6 +422,16 @@
   var isTv = /Tizen|Web0S|webOS|NetCast|VIDAA/i.test(navigator.userAgent);
   function isOpen() { return !player.classList.contains('hide'); }
   function status(text) { if ($('status').textContent !== text) $('status').textContent = text; }
+  // The bar is only for when nothing is playing: `text` turns it on and nothing turns it off.
+  function loading(text) {
+    $('load').classList.toggle('hide', !text); status(text || '');
+    if (text) $('loadName').textContent = P.started || !P.item ? '' : P.item.name;
+  }
+  function hideFailure() { P.failed = false; $('fail').classList.add('hide'); }
+  function showFailure(text) {
+    P.startAt = position(); teardown(); loading(); hideBanner(); hideHud();
+    P.failed = true; $('failText').textContent = text; $('fail').classList.remove('hide'); control('again').focus();
+  }
   function script(src) {
     return new Promise(function (ok, fail) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
   }
@@ -450,7 +472,10 @@
     video.pause(); video.removeAttribute('src'); video.load();
   }
   function start(positionMs) {
-    teardown(); status('Carregando ' + P.item.name + '…'); P.lastTime = -1; P.stuck = 0; P.waited = 0; P.healthy = 0; P.started = false; P.startAt = positionMs;
+    teardown(); hideFailure(); P.started = false; loading('Carregando…'); P.lastTime = -1; P.stuck = 0; P.waited = 0; P.healthy = 0; P.startAt = positionMs;
+    P.failing = P.dying = P.dead = false; P.seen = NaN; P.movedAt = P.firstMove = 0; P.frames = frames() || 0;
+    // Some streams bring sound before the first picture; both start together.
+    video.volume = 0;
     var item = P.item, session = P.session, url = '/stream/' + encodeURIComponent(item.id);
     var alive = function () { return session === P.session; };
     var native = function () { video.src = url; play(); };
@@ -460,7 +485,8 @@
         if (!alive()) return;
         if (!Hls.isSupported()) return native();
         var h = P.hls = new Hls({ maxBufferLength: 60, maxMaxBufferLength: 120, backBufferLength: 20, liveSyncDurationCount: 4, startPosition: positionMs ? positionMs / 1000 : -1 });
-        h.on(Hls.Events.ERROR, function (_, d) { if (d.fatal && alive()) { if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !P.recovered) { P.recovered = true; h.recoverMediaError(); } else { P.refused = d.type === Hls.ErrorTypes.MEDIA_ERROR; failed(); } } });
+        h.on(Hls.Events.ERROR, function (_, d) { if (d.fatal && alive()) { if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !P.recovered) { P.recovered = true; h.recoverMediaError(); } else { P.refused = d.type === Hls.ErrorTypes.MEDIA_ERROR; P.dead = P.refused; failed(); } } });
+        h.on(Hls.Events.FRAG_LOADED, function () { P.dying = false; });
         h.on(Hls.Events.AUDIO_TRACKS_UPDATED, tracks); h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, tracks);
         h.on(Hls.Events.MANIFEST_PARSED, function () { tracks(); play(); });
         h.loadSource(url); h.attachMedia(video);
@@ -472,47 +498,57 @@
         if (!mpegts.isSupported()) return native();
         var live = item.kind === 'live';
         var t = P.ts = mpegts.createPlayer({ type: 'mpegts', isLive: live, url: location.origin + url }, { enableStashBuffer: true, stashInitialSize: 65536, autoCleanupSourceBuffer: true });
-        t.on(mpegts.Events.ERROR, function (type) { if (alive()) { P.refused = type === mpegts.ErrorTypes.MEDIA_ERROR; failed(); } });
-        t.on(mpegts.Events.LOADING_COMPLETE, function () { if (live && alive()) failed(); });
+        t.on(mpegts.Events.ERROR, function (type) { if (alive()) { P.refused = type === mpegts.ErrorTypes.MEDIA_ERROR; P.dead = true; failed(); } });
+        t.on(mpegts.Events.LOADING_COMPLETE, function () { if (live && alive()) { P.dead = true; setTimeout(function () { if (alive()) failed(); }, 500); } });
         t.attachMediaElement(video); t.load(); play();
       }).catch(function () { if (alive()) failed(); });
     }
     native();
   }
   function play() { var p = video.play(); if (p && p.catch) p.catch(ignore); }
-  function failed() {
-    var item = P.item, session = P.session; if (!item) return;
+  function ahead() {
+    var b = video.buffered, t = video.currentTime;
+    for (var i = 0; i < b.length; i++) if (b.start(i) <= t + .1 && b.end(i) > t) return b.end(i) - t;
+    return 0;
+  }
+  // What was already received keeps playing: `dry` says that it ran out.
+  function failed(dry) {
+    var item = P.item, session = P.session; if (!item || P.failing || P.failed) return;
+    if (!dry && !video.error && (P.started && video.paused || ahead() > .3)) { P.dying = true; return; }
+    P.dying = false; P.failing = true; var since = Date.now();
+    // A stall can end by itself while the phone is being asked.
+    var recovered = function () { if (P.dead || video.error || P.movedAt <= since) return false; P.failing = false; return true; };
+    if (P.started) loading('Carregando…');
     // The TV's own HLS player refused it: try the bundled one before giving up.
     if (item.format === 'hls' && P.native && isTv) { P.native = false; return start(position()); }
     // To the browser, a provider that did not answer looks the same as a video it cannot play.
-    var settle = function (reply) {
-      if (session !== P.session || item !== P.item) return;
+    var settle = function (reply, lost) {
+      if (session !== P.session || item !== P.item || recovered()) return;
       var down = !!reply && reply.reached === false;
       if (down) P.refused = false;
-      retry(item, down);
+      retry(item, down, lost, recovered);
     };
-    api('/api/tv/reached/' + encodeURIComponent(item.id), null, true).then(settle, function () { settle(null); });
+    api('/api/tv/reached/' + encodeURIComponent(item.id), null, true).then(settle, function (e) { settle(null, /^HTTP/.test(e.message) ? '' : e.message === 'closed' ? 'A conexão com o celular terminou. Abra de novo pelo app Kodo TV.' : 'Sem resposta do celular. Confira se ele está no mesmo Wi-Fi.'); });
   }
-  function retry(item, down) {
+  function retry(item, down, lost, recovered) {
     var limit = item.kind === 'live' ? 6 : P.started || down ? 3 : 1;
-    if (!P.handed && !down && (P.refused ? P.tries >= 1 : P.tries >= limit && item.kind !== 'live')) return handOver();
+    if (!P.handed && !down && !lost && (P.refused ? P.tries >= 1 : P.tries >= limit && item.kind !== 'live')) return handOver();
     if (P.tries >= limit) {
-      teardown(); showHud(true);
-      return status(down || item.format !== 'file' ? 'Não foi possível reproduzir. O servidor pode estar fora do ar.' : 'Esta TV não conseguiu abrir este vídeo. O formato pode não ser compatível.');
+      return showFailure(lost || (down || item.format !== 'file' ? 'O servidor da lista não está enviando este conteúdo. Tente de novo daqui a pouco ou escolha outro.' : 'Esta TV não conseguiu abrir este vídeo. O formato pode não ser compatível.'));
     }
     var resume = position(), session = P.session, wait = P.tries ? Math.min(8000, 500 * Math.pow(2, P.tries)) : 200;
-    P.tries++; status(P.started ? 'Reconectando…' : 'Carregando ' + item.name + '…'); clearTimeout(P.retry);
-    P.retry = setTimeout(function () { if (session === P.session) start(resume); }, wait);
+    P.tries++; clearTimeout(P.retry);
+    P.retry = setTimeout(function () { if (session === P.session && !recovered()) start(resume); }, wait);
   }
   // The TV's own player knows formats its browser does not.
   function handOver(silent) {
     var item = P.item, resume = position();
-    P.handed = true; teardown(); P.startAt = resume; status('Abrindo no player da TV…');
+    P.handed = true; teardown(); P.startAt = resume; P.failing = false; loading('Abrindo no player da TV…');
     var session = P.session;
     var refused = function () {
       if (session !== P.session) return;
       if (silent) return start(resume);
-      P.tries = 99; failed();
+      P.tries = 99; failed(true);
     };
     fetch('/api/tv/player/' + encodeURIComponent(item.id) + '?position_ms=' + resume, { method: 'POST' }).then(function (r) {
       if (!r.ok) return refused();
@@ -523,18 +559,37 @@
   video.addEventListener('loadedmetadata', function () {
     if (P.item && P.item.kind !== 'live' && P.startAt > 0 && !P.hls && isFinite(video.duration)) video.currentTime = P.startAt / 1000;
   });
-  video.addEventListener('playing', function () { P.recovered = false; clearTimeout(P.waitTimer); status(''); if (P.item && P.item.format === 'hls' && !P.native && isTv) P.bundled = true; control('play').textContent = 'Pausar'; });
+  video.addEventListener('playing', function () { P.recovered = false; clearTimeout(P.waitTimer); if (P.item && P.item.format === 'hls' && !P.native && isTv) P.bundled = true; control('play').textContent = 'Pausar'; });
   video.addEventListener('waiting', function () {
-    // Most pauses are over before anyone could read about them.
-    clearTimeout(P.waitTimer); P.waitTimer = setTimeout(function () { if (P.started && isOpen() && !video.paused && video.readyState < 3) status('Carregando…'); }, 1200);
+    if (P.dying && !video.seeking) return failed(true);
+    // Most pauses are over before anyone could notice them.
+    clearTimeout(P.waitTimer); P.waitTimer = setTimeout(function () { if (P.started && isOpen() && !video.paused && video.readyState < 3) loading('Carregando…'); }, 1200);
+  });
+  function frames() { return video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : video.webkitDecodedFrameCount; }
+  function hasPicture() {
+    var n = frames();
+    if (n === undefined || P.countsNothing) return true;
+    if (n < P.frames) P.frames = n;
+    if (n !== P.frames) return P.countsFrames = true;
+    // Radio has no picture, and some TVs never count: neither may wait for long.
+    return Date.now() - P.firstMove > (P.countsFrames && video.videoWidth ? 4000 : 1500);
+  }
+  // The time going forward is the only proof that something is playing.
+  video.addEventListener('timeupdate', function () {
+    var step = video.currentTime - P.seen; P.seen = video.currentTime;
+    if (!isOpen() || P.failed || video.seeking || video.paused || video.readyState < 3 || !(step > 0 && step < 3)) return;
+    P.movedAt = Date.now(); if (!P.firstMove) P.firstMove = P.movedAt;
+    if (!hasPicture()) return;
+    P.started = true; if (video.volume !== 1) video.volume = 1;
+    clearTimeout(P.waitTimer); if (!$('load').classList.contains('hide')) loading();
   });
   // A slow provider that is sending something must not be interrupted.
   video.addEventListener('progress', function () { if (!P.started) P.stuck = 0; });
   video.addEventListener('pause', function () { if (isOpen() && video.currentSrc && !video.ended) { control('play').textContent = 'Reproduzir'; saveProgress(); } });
-  video.addEventListener('error', function () { if (video.getAttribute('src') && !P.hls && !P.ts) { P.refused = !!video.error && video.error.code >= 3; failed(); } });
+  video.addEventListener('error', function () { if (video.getAttribute('src') && !P.hls && !P.ts) { P.refused = !!video.error && video.error.code >= 3; failed(true); } });
   video.addEventListener('ended', function () {
     if (!P.item) return;
-    if (P.item.kind === 'live') return failed();
+    if (P.item.kind === 'live') return failed(true);
     saveProgress(true);
     if (P.item.kind === 'episode' && step(1)) return;
     closePlayer();
@@ -543,17 +598,22 @@
   setInterval(function () {
     if (!isOpen() || !P.item) return;
     time();
-    if (video.paused || !video.currentSrc) return;
+    if (P.failed || P.failing || video.paused || !video.currentSrc) return;
+    // The bundled HLS player can go on from where it lost the connection, without stopping the picture.
+    if (P.dying && P.hls && !P.dead) P.hls.startLoad();
     var moved = video.currentTime - P.lastTime; P.waited++;
-    // Jumping to where the person stopped changes the time too, but it is not playing yet.
-    if (moved && !video.seeking && video.readyState > 2) { if (P.lastTime >= 0 && moved > 0 && moved < 3) P.started = true; P.lastTime = video.currentTime; P.stuck = 0; if (P.started) status(''); if (P.started && ++P.healthy > 20) P.tries = 0;
+    if (moved && !video.seeking && video.readyState > 2) { P.lastTime = video.currentTime; P.stuck = 0; if (P.started && ++P.healthy > 8) P.tries = 0;
+      if (P.healthy === 8 && frames() === P.frames) {
+        if (!P.countsFrames) P.countsNothing = video.videoWidth > 0;
+        else if (P.item.format === 'file' && !P.handed) return handOver(true);
+      }
       // Only a TV that has reported sound before can tell that this video has none.
       if (video.webkitAudioDecodedByteCount > 0) P.hearsSound = true;
       else if (P.hearsSound && P.healthy === 8 && P.item.format === 'file' && !P.handed) handOver(true); }
     else {
       var live = P.item.kind === 'live', patience = live ? (P.started ? 15 : 35) : P.started ? 40 : 75;
-      if (!P.started && P.waited === 12) status('O servidor está demorando para enviar. Carregando…');
-      P.healthy = 0; if (++P.stuck >= patience || (!P.started && P.waited >= 150)) { P.stuck = 0; P.waited = 0; failed(); }
+      if (!P.started && P.waited === 12) loading('Está demorando mais que o normal. Carregando…');
+      P.healthy = 0; if (++P.stuck >= patience || (P.dying && P.stuck >= 3) || (!P.started && P.waited >= 150)) { P.stuck = 0; P.waited = 0; failed(true); }
     }
   }, 1000);
   setInterval(function () { if (isOpen() && !video.paused) saveProgress(); }, 10000);
@@ -575,17 +635,20 @@
   function hideHud() { clearTimeout(P.hudTimer); hud.classList.add('off'); player.classList.add('clean'); if (document.activeElement) document.activeElement.blur(); }
   function hudVisible() { return !hud.classList.contains('off') && !hud.classList.contains('mini'); }
   function showHud(focus) {
+    if (P.failed) return;
     hud.classList.remove('off'); hud.classList.remove('mini'); player.classList.remove('clean'); clearTimeout(P.hudTimer);
     P.hudTimer = setTimeout(function () { if (!video.paused) hideHud(); }, 4000);
     if (focus || !hud.contains(document.activeElement)) control('play').focus();
   }
   // Only the title and the time line: enough for seeking, and the arrows go on seeking.
   function showMini() {
+    if (P.failed) return;
     if (hudVisible()) return showHud();
     hud.classList.remove('off'); hud.classList.add('mini'); clearTimeout(P.hudTimer);
     P.hudTimer = setTimeout(function () { if (!video.paused) hideHud(); }, 2500);
   }
-  function toggle() { if (video.paused) { play(); showMini(); } else { video.pause(); showHud(); } }
+  function again() { P.tries = 0; P.handed = P.refused = false; start(P.startAt || 0); }
+  function toggle() { if (P.failed) return again(); if (video.paused) { play(); showMini(); } else { video.pause(); showHud(); } }
   // Every seek is a new request to the provider, so presses in a row become a single one.
   function seek(s) {
     if (!P.item || P.item.kind === 'live' || !isFinite(video.duration)) return;
@@ -631,7 +694,7 @@
     control('audio').textContent = 'Áudio: ' + (a ? a.name : 'padrão'); control('subs').textContent = 'Legendas: ' + (s ? s.name : 'desligadas');
   }
   var ACT = {
-    play: toggle, back: function () { seek(-10); }, fwd: function () { seek(10); }, close: function () { closePlayer(); },
+    again: again, play: toggle, back: function () { seek(-10); }, fwd: function () { seek(10); }, close: function () { closePlayer(); },
     prev: function () { step(-1); }, next: function () { step(1); }, fav: favorite,
     audio: function () { P.hls.audioTrack = (P.hls.audioTrack + 1) % P.hls.audioTracks.length; setTimeout(tracks, 100); },
     subs: function () { var n = P.hls.subtitleTrack + 1; P.hls.subtitleTrack = n >= P.hls.subtitleTracks.length ? -1 : n; P.hls.subtitleDisplay = P.hls.subtitleTrack >= 0; setTimeout(tracks, 100); },
@@ -643,7 +706,7 @@
   };
   function closePlayer() {
     clearTimeout(P.zapTimer); P.zapToken = (P.zapToken || 0) + 1; hideBanner();
-    saveProgress(); teardown(); P.item = null; status(''); player.classList.add('hide');
+    saveProgress(); teardown(); P.item = null; hideFailure(); loading(); video.volume = 1; player.classList.add('hide');
     if (seriesItem) { var i = episodes.indexOf(P.list && P.last); focusEpisode(i < 0 ? 0 : i); }
     else if (S.view === 'home') loadHome().then(enterContent);
     else if (P.from && document.contains(P.from)) P.from.focus({ preventScroll: true });
@@ -666,6 +729,7 @@
   function moveFocus(dir) {
     var a = document.activeElement, dx = dir === 'ArrowRight' ? 1 : dir === 'ArrowLeft' ? -1 : 0, dy = dir === 'ArrowDown' ? 1 : dir === 'ArrowUp' ? -1 : 0;
     if (isOpen()) {
+      if (P.failed) { if (dx) control(dx > 0 ? 'close' : 'again').focus(); else if (P.item.kind === 'live') step(-dy); return; }
       if (!hudVisible()) { if (dy && P.item.kind === 'live') step(-dy); else if (dx && P.item.kind !== 'live') seek(dx * 10); else showHud(true); return; }
       var ctl = all('.ctl').filter(function (b) { return !b.classList.contains('hide'); }), i = ctl.indexOf(a);
       showHud(); if (dx) ctl[Math.max(0, Math.min(ctl.length - 1, i + dx))].focus(); else if (dy > 0) hideHud(); return;
@@ -728,7 +792,7 @@
       all('.chip').forEach(function (c) { c.classList.toggle('on', c === node); c.setAttribute('aria-pressed', c === node ? 'true' : 'false'); });
       S.cat = node._cat; loadGrid();
     } else if (node.classList.contains('ep')) { P.last = episodes[node._ep]; open(P.last, episodes); }
-    else if (node.classList.contains('ctl')) { ACT[node.getAttribute('data-act')](); if (isOpen()) showHud(); }
+    else if (node.classList.contains('ctl')) { var act = node.getAttribute('data-act'); ACT[act](); if (isOpen() && act !== 'again') showHud(); }
     else if (node._item) { if (node._index !== undefined) S.focus = node._index; if (node._row) { S.row = S.rows.indexOf(node._row); node._row.at = node._at; } if (node._resume && node._item.kind === 'series') openSeries(node._item, true); else open(node._item); }
   }
   // Hides the TV browser's own address bar. Browsers only allow it in answer to a key or click.
@@ -866,11 +930,12 @@
     else if (k >= 48 && k <= 57) handleNumericKey(String(k - 48));
     else if (k >= 96 && k <= 105) handleNumericKey(String(k - 96));
     else if (k === 13 && digits) confirmDigits();
+    else if (k === 13 && isOpen() && P.failed) { if ($('fail').contains(document.activeElement)) done = false; else control('again').focus(); }
     else if (k === 13 && isOpen() && !hudVisible()) showHud(true);
     else if (isOpen() && (k === 427 || k === 33 || k === 10233 || k === 176)) step(1);
     else if (isOpen() && (k === 428 || k === 34 || k === 10232 || k === 177)) step(-1);
     else if (isOpen() && (k === 10252 || k === 179)) toggle();
-    else if (isOpen() && k === 415) { play(); showHud(); }
+    else if (isOpen() && k === 415) { if (P.failed) again(); else play(); showHud(); }
     else if (isOpen() && k === 19) { video.pause(); showHud(); }
     else if (isOpen() && k === 412) seek(-10);
     else if (isOpen() && k === 417) seek(10);

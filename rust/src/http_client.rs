@@ -1,6 +1,10 @@
 use std::time::Duration;
 
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder, Response};
+
+/// Working providers answer in a few seconds. One that takes longer than this accepted the
+/// connection and forgot about it, and the person waiting deserves to know.
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 
 /// Builds a tuned HTTP client with connection pooling and TCP keep-alive for instant channel zapping.
 pub fn build_http_client() -> Client {
@@ -15,6 +19,17 @@ pub fn build_http_client() -> Client {
         .build()
         .expect("failed to build reqwest client")
 }
+
+/// Sends a request, giving up when the provider does not even begin to answer. What comes after the
+/// headers may take longer.
+pub async fn send_in_time(request: RequestBuilder) -> Result<Response, String> {
+    match tokio::time::timeout(ANSWER_LIMIT, request.send()).await {
+        Ok(answer) => answer.map_err(|e| e.to_string()),
+        Err(_) => Err(NO_ANSWER.to_string()),
+    }
+}
+
+const NO_ANSWER: &str = "no answer in time";
 
 /// Fetches a URL with short exponential backoff on transient failures (`waitForNetwork`-style).
 /// Returns `(final_url_after_redirects, body_text)`.
@@ -39,7 +54,7 @@ pub async fn fetch_playlist(
         if let Some(ua) = user_agent {
             request = request.header(reqwest::header::USER_AGENT, ua);
         }
-        match request.send().await {
+        match send_in_time(request).await {
             Ok(resp) if resp.status().is_success() => {
                 let final_url = resp.url().to_string();
                 return resp
@@ -55,7 +70,10 @@ pub async fn fetch_playlist(
                 }
             }
             Err(e) => {
-                last_err = e.to_string();
+                last_err = e;
+                if last_err == NO_ANSWER {
+                    break;
+                }
             }
         }
         if attempt + 1 < max_attempts {

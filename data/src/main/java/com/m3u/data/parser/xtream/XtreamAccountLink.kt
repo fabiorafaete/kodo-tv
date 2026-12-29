@@ -18,6 +18,11 @@ internal fun String.toXtreamAccountOrNull(): XtreamInput? {
 /** Keeps only the server of an address, because people also paste the whole link there. */
 internal fun String.toXtreamServer(): String = trim().toHttpUrlOrNull()?.origin() ?: this
 
+/** Many playlist servers only have http, while links often gain an "s" on the way to the person. */
+internal fun String.toPlainHttpOrNull(): String? = trim()
+    .takeIf { it.startsWith("https://", ignoreCase = true) }
+    ?.let { "http://" + it.substring("https://".length) }
+
 private fun HttpUrl.origin(): String {
     val server = if (':' in host) "[$host]" else host
     return if (port == HttpUrl.defaultPort(scheme)) "$scheme://$server" else "$scheme://$server:$port"

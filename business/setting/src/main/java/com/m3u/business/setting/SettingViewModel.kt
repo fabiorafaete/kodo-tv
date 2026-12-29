@@ -940,6 +940,9 @@ class SettingViewModel @Inject constructor(
         }
     }
 
+    private fun String.withScheme(): String =
+        if (isBlank() || "://" in this) this else "http://$this"
+
     fun subscribe() {
         val title = properties.titleState.value.normalizePlaylistInputForSubmission(
             PlaylistInputKind.TITLE
@@ -989,7 +992,7 @@ class SettingViewModel @Inject constructor(
                 localUriReference == normalizedLocalUriReference
         val m3uUrlOrUri = normalizedLocalUriReference
             .takeIf { localStorage }
-            ?: url
+            ?: url.withScheme()
         val submittedUrl = when (selected) {
             DataSource.M3U -> m3uUrlOrUri
             DataSource.Xtream -> xtreamPlaylistUrl

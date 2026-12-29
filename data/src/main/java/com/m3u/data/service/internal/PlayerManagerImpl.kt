@@ -480,6 +480,9 @@ class PlayerManagerImpl @Inject constructor(
                 }
             }
             .build()
+        if (playbackUrl != url) {
+            mediaSourceFactory.setLoadErrorHandlingPolicy(PatientLoadErrorPolicy())
+        }
         val mediaSource: MediaSource = mediaSourceFactory.createMediaSource(mediaItem)
         val preparedPlayer = preparePlayer(
             generation = generation,
@@ -661,6 +664,8 @@ class PlayerManagerImpl @Inject constructor(
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .setHandleAudioBecomingNoisy(true)
+            // Only held while playing, for whoever goes on with the phone's screen off.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         .apply {
             val attributes = AudioAttributes.Builder()
@@ -818,7 +823,7 @@ class PlayerManagerImpl @Inject constructor(
         exception: PlaybackException?,
     ) {
         providerSessionState.runIfCurrent(generation) {
-            if (exception != null && reconnectLive(generation, exception)) return@runIfCurrent
+            if (exception != null && reconnect(generation, exception)) return@runIfCurrent
             when (val errorCode = exception?.errorCode) {
                 PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
                     timber.w("onPlayerErrorChanged, ERROR_CODE_BEHIND_LIVE_WINDOW, trying to replay")
@@ -895,25 +900,25 @@ class PlayerManagerImpl @Inject constructor(
     }
 
     /**
-     * Brings back a live stream that dropped while playing. Channels that never opened, files and
-     * provider sessions keep reporting the error at once.
+     * Brings back a stream that dropped while playing: a channel at its live edge, a film where it
+     * stopped. What never opened and provider sessions keep reporting the error at once.
      */
-    private fun reconnectLive(generation: Long, exception: PlaybackException): Boolean {
+    private fun reconnect(generation: Long, exception: PlaybackException): Boolean {
         val current = playerForGeneration(generation)
         val isLive = current != null &&
             (current.isCurrentMediaItemLive || current.duration == C.TIME_UNSET)
-        val wait = if (isLive && !activeProviderPlayback && readyGeneration == generation) {
+        val wait = if (current != null && !activeProviderPlayback && readyGeneration == generation) {
             liveReconnectPolicy.nextDelay(exception.errorCode)
         } else {
             null
         }
         isReconnecting.value = wait != null
         if (wait == null) return false
-        timber.w("live stream dropped, trying again in $wait")
+        timber.w("stream dropped, trying again in $wait")
         mainCoroutineScope.launch {
             delay(wait)
             playerForGeneration(generation)?.let {
-                it.seekToDefaultPosition()
+                if (isLive) it.seekToDefaultPosition()
                 it.prepare()
             }
         }

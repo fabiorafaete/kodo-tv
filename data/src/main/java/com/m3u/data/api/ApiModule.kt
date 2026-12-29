@@ -31,6 +31,9 @@ annotation class OkhttpClient(val chucker: Boolean)
 @Retention(AnnotationRetention.RUNTIME)
 annotation class ProviderOkhttpClient
 
+/** Stands for a request that got no answer at all. */
+internal const val NO_ANSWER = 999
+
 @Module
 @InstallIn(SingletonComponent::class)
 internal object ApiModule {
@@ -42,7 +45,8 @@ internal object ApiModule {
         @OkhttpClient(false) okhttpClient: OkHttpClient
     ): OkHttpClient {
         // Avoid Chucker buffering 40MB+ IPTV playlists in memory/SQLite
-        return okhttpClient
+        // Lists and accounts insist; the player has its own way of trying again.
+        return okhttpClient.newBuilder().addInterceptor(ConnectionRetry()).build()
     }
 
     @Provides
@@ -74,7 +78,7 @@ internal object ApiModule {
                     Response.Builder()
                         .request(request)
                         .protocol(Protocol.HTTP_1_1)
-                        .code(999)
+                        .code(NO_ANSWER)
                         .message(e.message.orEmpty())
                         .body("{${e}}".toResponseBody())
                         .build()

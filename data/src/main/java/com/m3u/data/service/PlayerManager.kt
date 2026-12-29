@@ -31,7 +31,7 @@ interface PlayerManager {
     val isPlaying: StateFlow<Boolean>
 
     val tracksGroups: StateFlow<List<Tracks.Group>>
-    /** True while a dropped live stream is being brought back. */
+    /** True while a dropped stream is being brought back. */
     val isReconnecting: StateFlow<Boolean>
     val cacheSpace: Flow<Long>
 

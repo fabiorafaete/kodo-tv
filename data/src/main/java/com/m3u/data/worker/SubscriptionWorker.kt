@@ -25,6 +25,7 @@ import androidx.work.workDataOf
 import com.m3u.data.R
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.parser.xtream.XtreamInput
+import com.m3u.data.parser.xtream.toXtreamServer
 import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.programme.ProgrammeRepository
@@ -211,8 +212,14 @@ class SubscriptionWorker @AssistedInject constructor(
                         try {
                         val type = url?.let { XtreamInput.decodeFromPlaylistUrlOrNull(it)?.type }
                         var total = 0
+                        // Playlists already added are known by their address, so theirs never changes.
+                        val account = if (requireExistingPlaylist) null else {
+                            playlistRepository.findXtreamAccount(
+                                XtreamInput(basicUrl.toXtreamServer(), username, password)
+                            )
+                        }
                         playlistRepository.xtreamOrThrow(
-                            effectiveTitle, basicUrl, username, password, type
+                            effectiveTitle, account?.basicUrl ?: basicUrl, username, password, type
                         ) { count ->
                             total = count
                             val notification = createN10nBuilder()

@@ -613,9 +613,22 @@ pub fn write_catalog_delta_tsv(
         .map_err(|e| e.to_string())?;
     }
 
-    let deletes = previous.len();
-    for (kind, url_key) in previous.into_keys() {
-        writeln!(out, "D\t{kind}\t{url_key}").map_err(|e| e.to_string())?;
+    // A provider that fails to answer looks like one without films or series: the whole kind going
+    // away at once must not erase what the person already has.
+    let mut deletes = 0;
+    for ((kind, url_key), hash) in previous {
+        let answered = match kind.as_str() {
+            "live" => !catalog.channels.is_empty(),
+            "series" => !catalog.series.is_empty(),
+            _ => !catalog.movies.is_empty(),
+        };
+        if answered {
+            deletes += 1;
+            writeln!(out, "D\t{kind}\t{url_key}")
+        } else {
+            writeln!(man, "{kind}\t{url_key}\t{hash:016x}")
+        }
+        .map_err(|e| e.to_string())?;
     }
 
     out.flush().map_err(|e| e.to_string())?;
@@ -712,6 +725,14 @@ mod delta_tests {
         let delta_text = std::fs::read_to_string(&out).unwrap();
         assert!(delta_text.contains("U\tlive\tAbertos\tCanal 1 HD\t\thttp://srv/live/u/p/1.m3u8\t1"));
         assert!(delta_text.contains("D\tvod\thttp://srv/movie/u/p/11.mp4"));
+
+        // 4. Films did not come this time -> they stay, and nothing changes when they are back
+        let mut no_films = sample_catalog(false, true);
+        no_films.movies.clear();
+        let s4 = write_catalog_delta_tsv(&no_films, "http://srv", "u", "p", &manifest, &out).unwrap();
+        assert_eq!((s4.upserts, s4.deletes), (0, 0));
+        let s5 = write_catalog_delta_tsv(&sample_catalog(false, true), "http://srv", "u", "p", &manifest, &out).unwrap();
+        assert_eq!((s5.upserts, s5.deletes, s5.unchanged), (0, 0, 3));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -14,6 +14,7 @@ import com.m3u.core.foundation.architecture.preferences.get
 import com.m3u.core.foundation.util.basic.PlaylistInputKind
 import com.m3u.core.foundation.util.basic.normalizePlaylistInputForSubmission
 import com.m3u.core.foundation.util.basic.startsWithAny
+import com.m3u.data.api.NO_ANSWER
 import com.m3u.data.api.OkhttpClient
 import com.m3u.data.database.M3UDatabase
 import com.m3u.data.database.dao.ChannelDao
@@ -38,6 +39,7 @@ import com.m3u.data.parser.xtream.XtreamSerial
 import com.m3u.data.parser.xtream.XtreamVod
 import com.m3u.data.parser.xtream.asChannel
 import com.m3u.data.parser.xtream.toChannel
+import com.m3u.data.parser.xtream.toPlainHttpOrNull
 import com.m3u.data.parser.xtream.toXtreamAccountOrNull
 import com.m3u.data.parser.xtream.toXtreamServer
 import com.m3u.data.repository.BackupStagingFiles
@@ -63,6 +65,7 @@ import com.m3u.data.worker.m3uSubscriptionWorkName
 import com.m3u.data.worker.playlistWorkTag
 import com.m3u.data.worker.xtreamPlaylistWorkTag
 import com.m3u.extension.api.subscription.SubscriptionRefreshReason
+import com.m3u.i18n.R.string
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
@@ -171,16 +174,25 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     private val timber = Timber.tag("PlaylistRepositoryImpl")
 
     override suspend fun findXtreamAccount(url: String): XtreamInput? {
-        val account = url.toXtreamAccountOrNull() ?: return null
-        return try {
-            val status = xtreamParser.getInfo(account).userInfo.status
-            account.takeIf { status.equals("Active", ignoreCase = true) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            timber.d("The playlist link has no account API: ${error.javaClass.simpleName}")
-            null
+        return findXtreamAccount(url.toXtreamAccountOrNull() ?: return null)
+    }
+
+    override suspend fun findXtreamAccount(account: XtreamInput): XtreamInput? {
+        val candidates = listOfNotNull(
+            account,
+            account.basicUrl.toPlainHttpOrNull()?.let { account.copy(basicUrl = it) },
+        )
+        for (candidate in candidates) {
+            try {
+                val status = xtreamParser.getInfo(candidate).userInfo.status
+                return candidate.takeIf { status.equals("Active", ignoreCase = true) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                timber.d("No account API at this address: ${error.javaClass.simpleName}")
+            }
         }
+        return null
     }
 
     override suspend fun m3uOrThrow(
@@ -1695,6 +1707,10 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         val response = okHttpClient.newCall(request).execute()
         if (!response.isSuccessful) {
             response.close()
+            if (response.code == NO_ANSWER) {
+                url.toPlainHttpOrNull()?.let { return openNetworkInput(it) }
+                throw IOException(context.getString(string.data_error_server_unreachable))
+            }
             throw IOException("Unable to download playlist (HTTP ${response.code})")
         }
         return response.body.byteStream()

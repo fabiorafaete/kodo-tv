@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket};
@@ -20,7 +20,7 @@ use tower_http::cors::CorsLayer;
 use crate::continue_watching::ContinueWatchingStore;
 use crate::dlna;
 use crate::relay::{self, Relays, Source};
-use crate::http_client::{build_http_client, fetch_playlist, fetch_text_with_retry};
+use crate::http_client::{build_http_client, fetch_playlist, fetch_text_with_retry, send_in_time};
 use crate::models::{
     Channel, ContentKind, ContinueWatchingEntry, ParsedCatalog, TvCapabilities, TvSyncEvent,
 };
@@ -41,6 +41,9 @@ const OPEN_RETRIES: [Duration; 4] = [
     Duration::from_secs(2),
     Duration::from_secs(4),
 ];
+
+/// Asking again only helps when the refusals come quickly.
+const OPEN_PATIENCE: Duration = Duration::from_secs(15);
 
 pub struct AppState {
     pub catalog: RwLock<ParsedCatalog>,
@@ -647,7 +650,7 @@ async fn open_upstream(
     if let Some(ua) = user_agent {
         req = req.header(header::USER_AGENT, ua);
     }
-    req.send().await.ok()
+    send_in_time(req).await.ok()
 }
 
 /// Passes a video through without buffering it (Range-aware, so VOD can seek).
@@ -735,13 +738,14 @@ pub(crate) async fn open_patiently(
     headers: &HeaderMap,
     on_refusal: impl Fn(),
 ) -> Option<reqwest::Response> {
+    let started = Instant::now();
     for wait in OPEN_RETRIES {
         let response = open_remembering(state, url, user_agent, headers).await;
         let status = response.as_ref().map(|r| r.status());
         let is_final = status.is_some_and(|s| {
             s.is_success() || s == StatusCode::NOT_FOUND || s == StatusCode::RANGE_NOT_SATISFIABLE
         });
-        if is_final {
+        if is_final || started.elapsed() > OPEN_PATIENCE {
             return response;
         }
         // An answer that is not read would keep that connection busy.
@@ -760,13 +764,50 @@ async fn pipe_or_playlist(
     user_agent: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
-    let Some(upstream) = open_upstream(state, target_url, user_agent, headers).await else {
-        return (StatusCode::BAD_GATEWAY, "Upstream stream failed").into_response();
-    };
-    if !is_playlist(&upstream) {
-        return pipe_response(upstream);
+    match open_delivering(state, target_url, user_agent, headers).await {
+        Some((upstream, None)) if is_playlist(&upstream) => {
+            playlist_response(upstream, proxy_prefix).await
+        }
+        Some((upstream, first)) => pipe_response(upstream, first),
+        None => (StatusCode::BAD_GATEWAY, "Upstream stream failed").into_response(),
     }
-    playlist_response(upstream, proxy_prefix).await
+}
+
+/// Opens a video and waits for its first bytes. Some providers refuse an account that is still busy
+/// with a successful answer that has nothing in it, which a player takes for an unknown format.
+async fn open_delivering(
+    state: &AppState,
+    url: &str,
+    user_agent: Option<&str>,
+    headers: &HeaderMap,
+) -> Option<(reqwest::Response, Option<bytes::Bytes>)> {
+    let started = Instant::now();
+    let mut waits = OPEN_RETRIES.into_iter();
+    loop {
+        let mut upstream = open_patiently(state, url, user_agent, headers, || {}).await?;
+        if !upstream.status().is_success() || is_playlist(&upstream) || is_subtitle(&upstream) {
+            return Some((upstream, None));
+        }
+        if let Ok(Some(first)) = upstream.chunk().await {
+            return Some((upstream, Some(first)));
+        }
+        // Closed before asking again, as many accounts allow a single connection.
+        drop(upstream);
+        if started.elapsed() > OPEN_PATIENCE {
+            return None;
+        }
+        tokio::time::sleep(waits.next()?).await;
+    }
+}
+
+/// Subtitles may well be empty. An empty page is a refusal like any other.
+fn is_subtitle(upstream: &reqwest::Response) -> bool {
+    upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|v| v.starts_with("text/") && !v.starts_with("text/html"))
 }
 
 fn is_playlist(upstream: &reqwest::Response) -> bool {
@@ -804,10 +845,10 @@ fn response_head(upstream: &reqwest::Response) -> axum::http::response::Builder 
     builder
 }
 
-fn pipe_response(upstream: reqwest::Response) -> Response {
+fn pipe_response(upstream: reqwest::Response, first: Option<bytes::Bytes>) -> Response {
     let builder = response_head(&upstream);
-    let byte_stream = upstream
-        .bytes_stream()
+    let byte_stream = futures_util::stream::iter(first.map(Ok))
+        .chain(upstream.bytes_stream())
         .map(|chunk| chunk.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e)));
     builder
         .body(Body::from_stream(byte_stream))
@@ -852,21 +893,11 @@ pub async fn hls_as_ts(state: Arc<AppState>, url: String, user_agent: Option<Str
                 if !sent.insert(segment.clone()) {
                     continue;
                 }
-                let mut request = client.get(segment);
-                if let Some(ua) = ua {
-                    request = request.header(header::USER_AGENT, ua);
+                if send_segment(&state, segment, ua, &tx).await {
+                    failures = 0;
                 }
-                let Ok(response) = request.send().await else { continue };
-                if !response.status().is_success() {
-                    continue;
-                }
-                failures = 0;
-                let mut body = response.bytes_stream();
-                while let Some(Ok(chunk)) = body.next().await {
-                    state.access.touch();
-                    if tx.send(Ok(chunk)).await.is_err() {
-                        return;
-                    }
+                if tx.is_closed() {
+                    return;
                 }
             }
             if ended {
@@ -882,6 +913,51 @@ pub async fn hls_as_ts(state: Arc<AppState>, url: String, user_agent: Option<Str
         rx.recv().await.map(|chunk| (chunk, rx))
     });
     Response::new(Body::from_stream(body))
+}
+
+/// Sends one segment, asking again when the provider refuses or drops it halfway: a missing piece is
+/// a jump in the picture. What was already sent is skipped, never repeated.
+async fn send_segment(
+    state: &AppState,
+    segment: &str,
+    user_agent: Option<&str>,
+    tx: &tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+) -> bool {
+    let mut sent = 0;
+    for attempt in 0..3u64 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(300 * attempt)).await;
+        }
+        let mut request = state.http_client.get(segment);
+        if let Some(ua) = user_agent {
+            request = request.header(header::USER_AGENT, ua);
+        }
+        let Ok(response) = request.send().await else { continue };
+        if !response.status().is_success() {
+            continue;
+        }
+        let mut skip = sent;
+        let mut body = response.bytes_stream();
+        loop {
+            let mut chunk = match body.next().await {
+                Some(Ok(chunk)) => chunk,
+                Some(Err(_)) => break,
+                None => return true,
+            };
+            let repeated = skip.min(chunk.len());
+            let chunk = chunk.split_off(repeated);
+            skip -= repeated;
+            if chunk.is_empty() {
+                continue;
+            }
+            state.access.touch();
+            sent += chunk.len();
+            if tx.send(Ok(chunk)).await.is_err() {
+                return false;
+            }
+        }
+    }
+    false
 }
 
 fn serve_hls_playlist(playlist: &str, base_url: &str, proxy_prefix: &str) -> Response {

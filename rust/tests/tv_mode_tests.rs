@@ -450,3 +450,97 @@ async fn jumping_ahead_uses_what_the_phone_already_read() {
     }
     assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn a_segment_that_fails_or_breaks_is_sent_whole() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut asked = std::collections::HashMap::new();
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let size = socket.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..size]).to_string();
+            let path = request.split(' ').nth(1).unwrap().to_string();
+            let times = asked.entry(path.clone()).or_insert(0);
+            *times += 1;
+            // The first piece is refused once; the second one breaks halfway once.
+            let (status, body, length) = match (path.as_str(), *times) {
+                ("/a.ts", 1) => ("503 Busy", "", 0),
+                ("/a.ts", _) => ("200 OK", "AAAA", 4),
+                ("/b.ts", 1) => ("200 OK", "BB", 4),
+                ("/b.ts", _) => ("200 OK", "BBCC", 4),
+                _ => ("200 OK", "#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST\n", 0),
+            };
+            let length = if path.ends_with(".m3u8") { body.len() } else { length };
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let reply = smart_iptv_core::proxy::hls_as_ts(state, format!("http://{provider}/1.m3u8"), None).await;
+    let sent = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+    assert_eq!(sent, "AAAABBCC");
+}
+
+/// The phone's own player asking for whatever `provider` answers.
+async fn phone_asks(provider: Router) -> reqwest::Response {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    reqwest::get(format!("http://{address}/proxy?target=http://{source}/live/1.ts")).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_phone_asks_again_when_the_account_is_still_busy() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let video = phone_asks(Router::new().route("/live/1.ts", get(move || async move {
+        match count.fetch_add(1, Ordering::SeqCst) {
+            0 => axum::http::StatusCode::FORBIDDEN.into_response(),
+            // Accepted, but with nothing in it.
+            1 => axum::response::Html("").into_response(),
+            _ => axum::body::Body::from_stream(futures_util::stream::iter(
+                ["one", "two", "three"].map(Ok::<_, std::io::Error>),
+            ))
+            .into_response(),
+        }
+    })))
+    .await;
+    assert_eq!(video.status(), 200);
+    assert_eq!(video.text().await.unwrap(), "onetwothree", "nothing lost or repeated");
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn an_empty_subtitle_is_left_alone() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let reply = phone_asks(Router::new().route("/live/1.ts", get(move || async move {
+        count.fetch_add(1, Ordering::SeqCst);
+        ([(header::CONTENT_TYPE, "text/vtt")], "")
+    })))
+    .await;
+    assert_eq!(reply.status(), 200);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_provider_that_never_answers_is_given_up_in_time() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let started = std::time::Instant::now();
+    let reply = phone_asks(Router::new().route("/live/1.ts", get(move || async move {
+        count.fetch_add(1, Ordering::SeqCst);
+        std::future::pending::<()>().await
+    })))
+    .await;
+    assert_eq!(reply.status(), 502);
+    assert!(started.elapsed() < Duration::from_secs(25));
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "asking again would only make the wait longer");
+}

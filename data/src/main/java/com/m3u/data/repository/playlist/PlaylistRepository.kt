@@ -31,6 +31,9 @@ interface PlaylistRepository {
      */
     suspend fun findXtreamAccount(url: String): XtreamInput?
 
+    /** The active account, at the address that answers: http when https does not; null if none. */
+    suspend fun findXtreamAccount(account: XtreamInput): XtreamInput?
+
     suspend fun m3uOrThrow(
         title: String,
         url: String,

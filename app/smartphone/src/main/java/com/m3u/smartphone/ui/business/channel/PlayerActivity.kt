@@ -2,7 +2,6 @@ package com.m3u.smartphone.ui.business.channel
 
 import android.content.Intent
 import android.content.res.Configuration
-import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
@@ -35,6 +34,8 @@ class PlayerActivity : ComponentActivity() {
 
     private val helper: Helper = Helper(this)
 
+    private val mirror by lazy { MirrorScreen(this, onLost = ::pauseWithoutMirror) }
+
     companion object {
         // FIXME: the property is worked only when activity has one instance at most.
         var isInPipMode: Boolean = false
@@ -62,11 +63,16 @@ class PlayerActivity : ComponentActivity() {
                         color = Color.Black
                     ) {
                         ChannelRoute(
-                            viewModel = viewModel
+                            viewModel = viewModel,
+                            isMirrored = mirror.isShowing,
+                            onLeaveMirror = mirror::leave
                         )
                     }
                 }
             }
+        }
+        lifecycleScope.launch {
+            viewModel.playerState.collect(mirror::update)
         }
         addOnPictureInPictureModeChangedListener {
             isInPipMode = it.isInPictureInPictureMode
@@ -120,6 +126,16 @@ class PlayerActivity : ComponentActivity() {
         helper.applyConfiguration()
     }
 
+    override fun onStart() {
+        super.onStart()
+        mirror.start()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isMirroringWithScreenOff()) mirror.stop()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.continueUnlessOnTv()
@@ -134,13 +150,18 @@ class PlayerActivity : ComponentActivity() {
 
     /** Whoever mirrors the phone on a TV and turns its screen off still wants to listen. */
     private fun isMirroringWithScreenOff(): Boolean =
-        !getSystemService(PowerManager::class.java).isInteractive &&
-            getSystemService(DisplayManager::class.java)
-                .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-                .isNotEmpty()
+        !getSystemService(PowerManager::class.java).isInteractive && mirror.isConnected
+
+    /** The mirroring ended behind a dark screen: the sound must not move to the phone. */
+    private fun pauseWithoutMirror() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isInPictureInPictureMode) {
+            viewModel.pauseOrContinue(false)
+        }
+    }
 
     override fun onDestroy() {
         super.onDestroy()
+        mirror.stop()
         // Plugging in a keyboard, for instance, recreates the screen: the video must go on.
         if (!isChangingConfigurations) viewModel.destroy()
     }
