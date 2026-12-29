@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -42,6 +44,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -827,6 +830,7 @@ private fun PlaylistOutlinedTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     textDirection: TextDirection = TextDirection.ContentOrLtr,
     imeAction: ImeAction = ImeAction.Done,
+    trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     val focusManager = LocalFocusManager.current
     OutlinedTextField(
@@ -842,6 +846,7 @@ private fun PlaylistOutlinedTextField(
                 overflow = TextOverflow.Ellipsis,
             )
         },
+        trailingIcon = trailingIcon,
         supportingText = errorMessage?.let { message ->
             {
                 Text(text = message)
@@ -866,6 +871,25 @@ private fun PlaylistOutlinedTextField(
             errorMessage?.let { message -> error(message) }
         },
     )
+}
+
+@Composable
+private fun PasswordVisibilityButton(
+    visible: Boolean,
+    onClick: () -> Unit,
+) {
+    val label = stringResource(
+        if (visible) string.feat_setting_hide_password else string.feat_setting_show_password
+    )
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = label },
+    ) {
+        Icon(
+            imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+            contentDescription = null,
+        )
+    }
 }
 
 @Composable
@@ -976,6 +1000,7 @@ private fun XtreamInputContent(
     val passwordError = requiredError.takeIf {
         showErrors && properties.passwordState.value.isBlank()
     }
+    var passwordVisible by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier,
@@ -1017,7 +1042,17 @@ private fun XtreamInputContent(
             enabled = enabled,
             errorMessage = passwordError,
             keyboardType = KeyboardType.Password,
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (passwordVisible) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
+            trailingIcon = {
+                PasswordVisibilityButton(
+                    visible = passwordVisible,
+                    onClick = { passwordVisible = !passwordVisible },
+                )
+            },
             modifier = Modifier.fillMaxWidth()
         )
         Warning(stringResource(string.feat_setting_warning_xtream_takes_much_more_time))
