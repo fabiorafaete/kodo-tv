@@ -55,6 +55,10 @@
     <string name="ui_error_unknown">unknown error</string>
     <string name="ui_cd_top_bar_on_back_pressed">back</string>
     <string name="ui_search_placeholder">Search channels and providers</string>
+    <string name="ui_search_series_placeholder">Search series</string>
+    <string name="ui_search_movies_placeholder">Search movies</string>
+    <string name="ui_search_channels_placeholder">Search channels</string>
+    <string name="ui_search_playlist_placeholder">Search in %1$s</string>
     <string name="ui_theme_card_left">Did you know?</string>
     <string name="ui_theme_card_right">We will save your watching progress and resume it next time you play</string>
     <string name="ui_sort">Sort</string>

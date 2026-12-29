@@ -499,6 +499,18 @@ interface ChannelDao {
 
     @Query(
         """
+            SELECT * FROM streams
+            WHERE playlist_url = :playlistUrl
+            AND title LIKE '%'||:query||'%'
+        """
+    )
+    fun queryInPlaylist(
+        playlistUrl: String,
+        query: String
+    ): PagingSource<Int, Channel>
+
+    @Query(
+        """
             SELECT * FROM streams WHERE 1
             AND favourite = 1
         """

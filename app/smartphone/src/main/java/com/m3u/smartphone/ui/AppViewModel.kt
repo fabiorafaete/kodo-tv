@@ -15,7 +15,14 @@ import androidx.paging.insertHeaderItem
 import androidx.paging.map as pagingMap
 import androidx.work.WorkManager
 import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.core.foundation.wrapper.Resource
+import com.m3u.core.foundation.wrapper.mapResource
+import com.m3u.core.foundation.wrapper.resource
 import com.m3u.data.api.TvApiDelegate
+import com.m3u.data.database.model.Channel
+import com.m3u.data.database.model.Playlist
+import com.m3u.data.database.model.isSeries
+import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.extension.ExtensionContributionRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
@@ -30,7 +37,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -64,8 +73,25 @@ class AppViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
-    private val localSearchResults: Flow<PagingData<ChannelWithProgramme>> = searchQueries
-        .flatMapLatest { query ->
+    private val searchPlaylistUrl = MutableStateFlow<String?>(null)
+
+    /** The list being looked at. While there is one, the search stays inside it. */
+    val searchPlaylist: StateFlow<Playlist?> = searchPlaylistUrl
+        .flatMapLatest { url ->
+            if (url == null) flowOf(null) else playlistRepository.observe(url)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    fun searchInside(playlistUrl: String?) {
+        searchPlaylistUrl.value = playlistUrl
+    }
+
+    private val localSearchResults: Flow<PagingData<ChannelWithProgramme>> = combine(
+        searchQueries,
+        searchPlaylistUrl,
+        ::Pair,
+    )
+        .flatMapLatest { (query, playlistUrl) ->
             if (query.isBlank()) {
                 flowOf(PagingData.empty())
             } else {
@@ -75,7 +101,7 @@ class AppViewModel @Inject constructor(
                         enablePlaceholders = false,
                         prefetchDistance = 5
                     ),
-                    pagingSourceFactory = { channelRepository.search(query) }
+                    pagingSourceFactory = { channelRepository.search(query, playlistUrl) }
                 )
                     .flow
                     .map { data ->
@@ -119,8 +145,10 @@ class AppViewModel @Inject constructor(
         searchQueries,
         localSearchResults,
         extensionSearchResults,
-    ) { query, local, extensionResults ->
+        searchPlaylistUrl,
+    ) { query, local, extensionResults, playlistUrl ->
         val promotedChannels = extensionResults.itemsFor(query)
+            .filter { channel -> playlistUrl == null || channel.playlistUrl == playlistUrl }
         val promotedIds = promotedChannels.mapTo(mutableSetOf()) { channel -> channel.id }
         promotedChannels.asReversed().fold(
             local.filter { item -> item.channel.id !in promotedIds }
@@ -130,6 +158,21 @@ class AppViewModel @Inject constructor(
             )
         }
     }
+
+    /** A series found by the search. It has episodes to choose from, not a video of its own. */
+    val series = MutableStateFlow<Channel?>(null)
+    val seriesReplay = MutableStateFlow(0)
+    val episodes: StateFlow<Resource<List<XtreamEpisodeInfo>>> = series
+        .combine(seriesReplay) { series, _ -> series }
+        .flatMapLatest { series ->
+            if (series == null) flow { }
+            else resource { playlistRepository.readEpisodesOrThrow(series) }
+                .mapResource { it }
+        }
+        .stateIn(viewModelScope, SharingStarted.Lazily, Resource.Loading)
+
+    suspend fun isSeries(channel: Channel): Boolean =
+        playlistRepository.get(channel.playlistUrl)?.isSeries == true
 
     private fun refreshProgrammes() {
         viewModelScope.launch {

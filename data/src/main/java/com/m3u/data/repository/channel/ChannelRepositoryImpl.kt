@@ -153,7 +153,8 @@ internal class ChannelRepositoryImpl @Inject constructor(
     override fun observeAllHidden(): Flow<List<Channel>> = channelDao.observeAllHidden()
         .catch { emit(emptyList()) }
 
-    override fun search(query: String): PagingSource<Int, Channel> {
-        return channelDao.query(query)
+    override fun search(query: String, playlistUrl: String?): PagingSource<Int, Channel> {
+        return if (playlistUrl == null) channelDao.query(query)
+        else channelDao.queryInPlaylist(playlistUrl, query)
     }
 }

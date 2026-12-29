@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +52,7 @@ import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.foryou.components.HeadlineBackground
 import com.m3u.smartphone.ui.business.foryou.components.PlaylistGallery
 import com.m3u.smartphone.ui.business.foryou.components.recommend.RecommendGallery
+import com.m3u.smartphone.ui.business.setting.components.kindLabel
 import com.m3u.smartphone.ui.common.helper.Action
 import com.m3u.smartphone.ui.common.helper.LocalHelper
 import com.m3u.smartphone.ui.common.helper.Metadata
@@ -199,6 +203,7 @@ private fun ForyouScreen(
     var mediaSheetValue: MediaSheetValue.ForyouScreen by remember {
         mutableStateOf(MediaSheetValue.ForyouScreen())
     }
+    var removing: Playlist? by remember { mutableStateOf(null) }
 
     LaunchedEffect(headlineSpec) {
         val spec = headlineSpec
@@ -238,7 +243,7 @@ private fun ForyouScreen(
         MediaSheet(
             value = mediaSheetValue,
             onUnsubscribePlaylist = {
-                onUnsubscribePlaylist(it.url)
+                removing = it
                 mediaSheetValue = MediaSheetValue.ForyouScreen()
             },
             onPlaylistConfiguration = navigateToPlaylistConfiguration,
@@ -246,5 +251,48 @@ private fun ForyouScreen(
                 mediaSheetValue = MediaSheetValue.ForyouScreen()
             }
         )
+        removing?.let { playlist ->
+            RemovePlaylistDialog(
+                playlist = playlist,
+                onConfirm = {
+                    removing = null
+                    onUnsubscribePlaylist(playlist.url)
+                },
+                onDismissRequest = { removing = null }
+            )
+        }
     }
+}
+
+@Composable
+private fun RemovePlaylistDialog(
+    playlist: Playlist,
+    onConfirm: () -> Unit,
+    onDismissRequest: () -> Unit
+) {
+    val name = listOfNotNull(playlist.title, playlist.kindLabel()).joinToString(" · ")
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = {
+            Text(stringResource(string.feat_playlist_configuration_remove_playlist_title))
+        },
+        text = {
+            Text(stringResource(string.feat_playlist_configuration_remove_playlist_message, name))
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                )
+            ) {
+                Text(stringResource(string.feat_foryou_unsubscribe_playlist).title())
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text(stringResource(android.R.string.cancel))
+            }
+        }
+    )
 }

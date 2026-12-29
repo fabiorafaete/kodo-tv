@@ -81,14 +81,24 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navOptions
 import androidx.paging.PagingData
 import com.m3u.business.playlist.configuration.PlaylistConfigurationNavigation
 import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.business.playlist.PlaylistNavigation
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.ThemeStyle
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
+import com.m3u.core.foundation.wrapper.Resource
+import com.m3u.data.database.model.Channel
+import com.m3u.data.database.model.DataSource
+import com.m3u.data.database.model.Playlist
+import com.m3u.data.database.model.isSeries
+import com.m3u.data.database.model.isVod
+import com.m3u.data.database.model.type
+import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.tv.model.RemoteDirection
 import com.m3u.i18n.R.string
@@ -102,6 +112,7 @@ import com.m3u.smartphone.ui.common.connect.RemoteControlSheetValue
 import com.m3u.smartphone.ui.common.helper.LocalHelper
 import com.m3u.smartphone.ui.common.helper.Metadata
 import com.m3u.smartphone.ui.material.components.Destination
+import com.m3u.smartphone.ui.material.components.EpisodesBottomSheet
 import com.m3u.smartphone.ui.material.components.SnackHost
 import com.m3u.smartphone.ui.material.components.withEditorialVoice
 import com.m3u.smartphone.ui.material.model.LocalThemeStyle
@@ -129,11 +140,21 @@ fun App(
     viewModel: AppViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
+    val searchPlaylist by viewModel.searchPlaylist.collectAsStateWithLifecycle()
+    val series by viewModel.series.collectAsStateWithLifecycle()
+    val episodes by viewModel.episodes.collectAsStateWithLifecycle()
 
     AppImpl(
         navController = navController,
         channels = viewModel.channels,
         onSearchQuery = { query -> viewModel.searchQuery.value = query },
+        searchPlaylist = searchPlaylist,
+        onSearchInside = viewModel::searchInside,
+        isSeries = viewModel::isSeries,
+        series = series,
+        episodes = episodes,
+        onSeries = { viewModel.series.value = it },
+        onRefreshEpisodes = { viewModel.seriesReplay.value += 1 },
         isRemoteControlSheetVisible = viewModel.isConnectSheetVisible,
         remoteControlSheetValue = viewModel.remoteControlSheetValue,
         openRemoteControlSheet = { viewModel.isConnectSheetVisible = true },
@@ -155,6 +176,13 @@ private fun AppImpl(
     navController: NavHostController,
     channels: Flow<PagingData<ChannelWithProgramme>>,
     onSearchQuery: (String) -> Unit,
+    searchPlaylist: Playlist?,
+    onSearchInside: (playlistUrl: String?) -> Unit,
+    isSeries: suspend (Channel) -> Boolean,
+    series: Channel?,
+    episodes: Resource<List<XtreamEpisodeInfo>>,
+    onSeries: (Channel?) -> Unit,
+    onRefreshEpisodes: () -> Unit,
     isRemoteControlSheetVisible: Boolean,
     remoteControlSheetValue: RemoteControlSheetValue,
     openRemoteControlSheet: () -> Unit,
@@ -267,6 +295,11 @@ private fun AppImpl(
     LaunchedEffect(textFieldState) {
         snapshotFlow { textFieldState.text.toString() }.collect(onSearchQuery)
     }
+    val openPlaylistUrl = entry
+        ?.takeIf { it.destination.route == PlaylistNavigation.PLAYLIST_ROUTE }
+        ?.arguments
+        ?.getString(PlaylistNavigation.TYPE_URL)
+    LaunchedEffect(openPlaylistUrl) { onSearchInside(openPlaylistUrl) }
 
     val navigateToDestination = { destination: Destination ->
         navController.navigate(destination.name, navOptions {
@@ -289,6 +322,8 @@ private fun AppImpl(
             AppContent(
                 navController = arguments.navController,
                 channels = arguments.channels,
+                searchPlaylist = arguments.searchPlaylist,
+                onSearchResult = arguments.onSearchResult,
                 searchBarState = arguments.searchBarState,
                 textFieldState = arguments.textFieldState,
                 navigateToDestination = arguments.navigateToDestination,
@@ -304,6 +339,17 @@ private fun AppImpl(
     val appContentArguments = AppContentArguments(
         navController = navController,
         channels = channels,
+        searchPlaylist = searchPlaylist,
+        onSearchResult = { channel ->
+            coroutineScope.launch {
+                if (isSeries(channel)) {
+                    onSeries(channel)
+                } else {
+                    helper.play(MediaCommand.Common(channel.id))
+                    navigateToChannel()
+                }
+            }
+        },
         searchBarState = searchBarState,
         textFieldState = textFieldState,
         navigateToDestination = { navController.navigate(it.name) },
@@ -451,12 +497,29 @@ private fun AppImpl(
             onRemoteDirection = onRemoteDirection,
             onDismissRequest = onDismissRequest,
         )
+
+        EpisodesBottomSheet(
+            series = series,
+            episodes = episodes,
+            onEpisodeClick = { episode ->
+                coroutineScope.launch {
+                    series?.let { channel ->
+                        helper.play(MediaCommand.XtreamEpisode(channel.id, episode))
+                        navigateToChannel()
+                    }
+                }
+            },
+            onRefresh = onRefreshEpisodes,
+            onDismissRequest = { onSeries(null) },
+        )
     }
 }
 
 private class AppContentArguments(
     val navController: NavHostController,
     val channels: Flow<PagingData<ChannelWithProgramme>>,
+    val searchPlaylist: Playlist?,
+    val onSearchResult: (Channel) -> Unit,
     val searchBarState: SearchBarState,
     val textFieldState: TextFieldState,
     val navigateToDestination: (Destination) -> Unit,
@@ -472,6 +535,8 @@ private class AppContentArguments(
 private fun AppContent(
     navController: NavHostController,
     channels: Flow<PagingData<ChannelWithProgramme>>,
+    searchPlaylist: Playlist?,
+    onSearchResult: (Channel) -> Unit,
     searchBarState: SearchBarState,
     textFieldState: TextFieldState,
     navigateToDestination: (Destination) -> Unit,
@@ -482,7 +547,6 @@ private fun AppContent(
     onNestedDetailVisibilityChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val helper = LocalHelper.current
     val coroutineScope = rememberCoroutineScope()
     val contextualTitleStyle = if (LocalThemeStyle.current == ThemeStyle.WARM_EDITORIAL) {
         MaterialTheme.typography.titleLarge.withEditorialVoice()
@@ -495,7 +559,7 @@ private fun AppContent(
             searchBarState = searchBarState,
             textFieldState = textFieldState,
             onSearch = { coroutineScope.launch { searchBarState.animateToCollapsed() } },
-            placeholder = { Text(stringResource(string.ui_search_placeholder)) },
+            placeholder = { Text(searchPlaceholder(searchPlaylist)) },
             leadingIcon = {
                 if (searchBarState.currentValue == SearchBarValue.Expanded) {
                     IconButton(
@@ -594,12 +658,7 @@ private fun AppContent(
                     zapping = null,
                     recently = false,
                     isVodOrSeriesPlaylist = false,
-                    onClick = { channel ->
-                        coroutineScope.launch {
-                            helper.play(MediaCommand.Common(channel.id))
-                            navigateToChannel()
-                        }
-                    },
+                    onClick = onSearchResult,
                     onLongClick = {},
                     reloadThumbnail = { null },
                     syncThumbnail = { null },
@@ -620,6 +679,16 @@ private fun AppContent(
                 .weight(1f),
         )
     }
+}
+
+/** Says where the search looks, so nobody misses a film while searching among the series. */
+@Composable
+private fun searchPlaceholder(playlist: Playlist?): String = when {
+    playlist == null -> stringResource(string.ui_search_placeholder)
+    playlist.isSeries -> stringResource(string.ui_search_series_placeholder)
+    playlist.isVod -> stringResource(string.ui_search_movies_placeholder)
+    playlist.type == DataSource.Xtream.TYPE_LIVE -> stringResource(string.ui_search_channels_placeholder)
+    else -> stringResource(string.ui_search_playlist_placeholder, playlist.title)
 }
 
 @Composable

@@ -76,6 +76,10 @@
     <string name="tv_empty_library_step_sync">Atualize sua biblioteca</string>
     <string name="tv_empty_library_step_watch">Comece a assistir</string>
     <string name="ui_search_placeholder">Buscar canais, filmes e séries</string>
+    <string name="ui_search_series_placeholder">Buscar séries</string>
+    <string name="ui_search_movies_placeholder">Buscar filmes</string>
+    <string name="ui_search_channels_placeholder">Buscar canais</string>
+    <string name="ui_search_playlist_placeholder">Buscar em %1$s</string>
     <string name="ui_sort_mixed">Tudo junto</string>
     <string name="ui_action_add">Adicionar</string>
     <string name="ui_action_save_changes">Salvar alterações</string>

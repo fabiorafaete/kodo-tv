@@ -40,5 +40,6 @@ interface ChannelRepository {
     fun observeAllFavorite(): Flow<List<Channel>>
     fun pagingAllFavorite(sort: Sort): PagingSource<Int, Channel>
     fun observeAllHidden(): Flow<List<Channel>>
-    fun search(query: String): PagingSource<Int, Channel>
+    /** Looks only inside [playlistUrl] when it is given. */
+    fun search(query: String, playlistUrl: String? = null): PagingSource<Int, Channel>
 }
