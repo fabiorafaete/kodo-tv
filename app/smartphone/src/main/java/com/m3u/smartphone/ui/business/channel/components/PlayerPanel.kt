@@ -45,7 +45,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,9 +71,7 @@ import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.core.foundation.ui.composableOf
 import com.m3u.core.foundation.ui.thenIf
-import com.m3u.core.foundation.util.collections.indexOf
 import com.m3u.data.database.model.Channel
-import com.m3u.data.database.model.Episode
 import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProgrammeRange
 import com.m3u.data.repository.programme.ChannelWithProgramme
@@ -366,8 +363,8 @@ fun PlayerPanelImpl(
 
         if (isChannelsSupported) {
             ChannelGallery(
-                // TODO
-                value = ChannelGalleryValue.PagingChannel(channels, channelId),
+                channels = channels,
+                channelId = channelId,
                 isPanelExpanded = isPanelExpanded,
                 vertical = !isProgrammeSupported
             )
@@ -390,7 +387,8 @@ fun PlayerPanelImpl(
 
 @Composable
 private fun ChannelGallery(
-    value: ChannelGalleryValue,
+    channels: LazyPagingItems<ChannelWithProgramme>,
+    channelId: Int,
     isPanelExpanded: Boolean,
     modifier: Modifier = Modifier,
     vertical: Boolean = false
@@ -399,35 +397,23 @@ private fun ChannelGallery(
     val lazyListState = rememberLazyListState()
 
     ScrollToCurrentEffect(
-        value = value,
+        channels = channels,
+        channelId = channelId,
         isPanelExpanded = isPanelExpanded,
         lazyListState = lazyListState
     )
 
     val content: LazyListScope.() -> Unit = {
-        when (value) {
-            is ChannelGalleryValue.PagingChannel -> {
-                val channels = value.channels
-                val channelId = value.channelId
-                items(channels.itemCount, key = channels.itemKey { it.channel.id }) { i ->
-                    channels[i]?.let { (channel, programme) ->
-                        val isPlaying = channel.id == channelId
-                        ChannelGalleryItem(
-                            channel = channel,
-                            programme = programme,
-                            isPlaying = isPlaying,
-                            isRoundedShape = !vertical
-                        )
-                        if (vertical) {
-                            HorizontalDivider()
-                        }
-                    }
-                }
-            }
-
-            is ChannelGalleryValue.XtreamEpisode -> {
-                items(value.episodes) { series ->
-                    // TODO
+        items(channels.itemCount, key = channels.itemKey { it.channel.id }) { i ->
+            channels[i]?.let { (channel, programme) ->
+                ChannelGalleryItem(
+                    channel = channel,
+                    programme = programme,
+                    isPlaying = channel.id == channelId,
+                    isRoundedShape = !vertical
+                )
+                if (vertical) {
+                    HorizontalDivider()
                 }
             }
         }
@@ -450,19 +436,6 @@ private fun ChannelGallery(
             content = content
         )
     }
-}
-
-@Immutable
-private sealed class ChannelGalleryValue {
-    data class PagingChannel(
-        val channels: LazyPagingItems<ChannelWithProgramme>,
-        val channelId: Int
-    ) : ChannelGalleryValue()
-
-    data class XtreamEpisode(
-        val episodes: List<Episode>,
-        val seriesId: Int
-    ) : ChannelGalleryValue()
 }
 
 @Composable
@@ -539,40 +512,18 @@ private fun ChannelGalleryItem(
 
 @Composable
 private fun ScrollToCurrentEffect(
-    value: ChannelGalleryValue,
+    channels: LazyPagingItems<ChannelWithProgramme>,
+    channelId: Int,
     isPanelExpanded: Boolean,
     lazyListState: LazyListState,
     scrollOffset: Int = -120
 ) {
-    if (isPanelExpanded) {
-        when (value) {
-            is ChannelGalleryValue.PagingChannel -> {
-                val channels = value.channels
-                val channelId = value.channelId
-                LaunchedEffect(channels.itemCount) {
-                    var index = -1
-                    for (i in 0 until channels.itemCount) {
-                        if (channels[i]?.channel?.id == channelId) {
-                            index = i
-                            break
-                        }
-                    }
-                    if (index != -1) {
-                        lazyListState.animateScrollToItem(index, scrollOffset)
-                    }
-                }
-            }
-
-            is ChannelGalleryValue.XtreamEpisode -> {
-                val episodes = value.episodes
-                val seriesId = value.seriesId
-                LaunchedEffect(episodes.size) {
-                    val index = episodes.indexOf { it.id == seriesId }
-                    if (index != -1) {
-                        lazyListState.animateScrollToItem(index, scrollOffset)
-                    }
-                }
-            }
+    if (!isPanelExpanded) return
+    LaunchedEffect(channels.itemCount) {
+        val index = (0 until channels.itemCount)
+            .indexOfFirst { i -> channels[i]?.channel?.id == channelId }
+        if (index != -1) {
+            lazyListState.animateScrollToItem(index, scrollOffset)
         }
     }
 }

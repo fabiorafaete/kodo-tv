@@ -40,9 +40,10 @@ class PlayerActivity : ComponentActivity() {
     private val mirror by lazy { MirrorScreen(this, onLost = ::pauseWithoutMirror) }
 
     companion object {
-        // FIXME: the property is worked only when activity has one instance at most.
-        var isInPipMode: Boolean = false
-            private set
+        private val inPictureInPicture = mutableSetOf<PlayerActivity>()
+
+        /** Whether any player is in a floating window; one may be closing while another opens. */
+        val isInPipMode: Boolean get() = inPictureInPicture.isNotEmpty()
     }
 
     @Inject
@@ -83,7 +84,7 @@ class PlayerActivity : ComponentActivity() {
                 .collect { (state, tv) -> mirror.update(state, isOnTv = tv != null) }
         }
         addOnPictureInPictureModeChangedListener {
-            isInPipMode = it.isInPictureInPictureMode
+            if (it.isInPictureInPictureMode) inPictureInPicture += this else inPictureInPicture -= this
             if (!it.isInPictureInPictureMode && lifecycle.currentState !in arrayOf(
                     Lifecycle.State.RESUMED,
                     Lifecycle.State.STARTED
@@ -169,6 +170,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        inPictureInPicture -= this
         mirror.stop()
         // Plugging in a keyboard, for instance, recreates the screen: the video must go on.
         if (!isChangingConfigurations) viewModel.destroy()

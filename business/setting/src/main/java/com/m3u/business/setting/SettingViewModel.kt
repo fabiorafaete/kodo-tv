@@ -24,7 +24,6 @@ import com.m3u.core.foundation.util.basic.PlaylistInputKind
 import com.m3u.core.foundation.util.basic.normalizePlaylistInputForSubmission
 import com.m3u.core.foundation.util.basic.startWithHttpScheme
 import com.m3u.data.api.TvApiDelegate
-import com.m3u.data.database.dao.ColorSchemeDao
 import com.m3u.data.database.example.ColorSchemeExample
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.ColorScheme
@@ -48,6 +47,7 @@ import com.m3u.data.repository.plugin.ExtensionPluginRepository
 import com.m3u.data.repository.plugin.PluginAuthorizationToken
 import com.m3u.data.repository.plugin.PluginDataClearResult
 import com.m3u.data.repository.plugin.PluginEnableResult
+import com.m3u.data.repository.theme.ColorSchemeRepository
 import com.m3u.data.repository.tv.TvRepository
 import com.m3u.data.service.Messager
 import com.m3u.data.worker.BackupWorker
@@ -98,8 +98,7 @@ class SettingViewModel @Inject constructor(
     private val tvApi: TvApiDelegate,
     private val savedStateHandle: SavedStateHandle,
     publisher: Publisher,
-    // FIXME: do not use dao in viewmodel
-    private val colorSchemeDao: ColorSchemeDao,
+    private val colorSchemeRepository: ColorSchemeRepository,
 ) : ViewModel() {
     private var providerSubscriptionJob: Job? = null
     private var providerDiscoveryJob: Job? = null
@@ -942,7 +941,7 @@ class SettingViewModel @Inject constructor(
         }
     }
 
-    val colorSchemes: StateFlow<List<ColorScheme>> = colorSchemeDao
+    val colorSchemes: StateFlow<List<ColorScheme>> = colorSchemeRepository
         .observeAll()
         .catch { emit(emptyList()) }
         .map { stored ->
@@ -1506,7 +1505,7 @@ class SettingViewModel @Inject constructor(
         isDark: Boolean
     ) {
         viewModelScope.launch {
-            colorSchemeDao.replace(
+            colorSchemeRepository.replace(
                 previous = prev,
                 replacement = ColorScheme(
                     argb = argb,
@@ -1528,7 +1527,7 @@ class SettingViewModel @Inject constructor(
     fun restoreSchemes() {
         val schemes = ColorSchemeExample.schemes
         viewModelScope.launch {
-            colorSchemeDao.insertAll(*schemes.toTypedArray())
+            colorSchemeRepository.addAll(schemes)
         }
     }
 

@@ -1409,8 +1409,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             input = XtreamInput.decodeFromPlaylistUrl(playlist.url),
             seriesId = Url(series.url).rawSegments.last().toInt()
         )
-        // fixme: do not flatmap
-        return seriesInfo.episodes.flatMap { it.value }.map { it.toXtreamEpisodeInfo() }
+        return seasonsInOrder(seriesInfo.episodes).map { it.toXtreamEpisodeInfo() }
     }
 
     override suspend fun deleteEpgPlaylistAndProgrammes(
@@ -1732,6 +1731,12 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         const val MAX_LOCAL_M3U_BYTES = 256L * 1024L * 1024L
     }
 }
+
+/** The episodes of every season, one after the other. Servers send the tenth season before the second. */
+internal fun <T> seasonsInOrder(episodesBySeason: Map<String, List<T>>): List<T> = episodesBySeason
+    .entries
+    .sortedBy { (season, _) -> season.toIntOrNull() ?: Int.MAX_VALUE }
+    .flatMap { (_, episodes) -> episodes }
 
 internal fun isXtreamRelationPreserved(
     playlistUrl: String,
