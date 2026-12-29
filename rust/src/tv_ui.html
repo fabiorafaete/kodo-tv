@@ -833,8 +833,8 @@
     row.line.style.transform = 'translateX(' + -row.x + 'px)'; drawRow(row);
   }
   // Some TV browsers turn the arrows into a pointer, which stops at the edge of the screen. Getting
-  // there brings one more row, and staying brings a few more slowly: the list never runs by itself.
-  var pointer = null, edge = { at: '', steps: 0, last: 0, timer: 0 }, EDGE_STEPS = 3;
+  // there brings one more row, and OK on the bar brings the next: the list never runs by itself.
+  var pointer = null, edge = { at: '', last: 0 };
   function rowUnder(y) {
     var top = view.getBoundingClientRect().top;
     return S.view === 'home' ? S.rows.filter(function (row) { var from = top + row.y - S.top; return row.line && y >= from && y < from + row.h + 2.4 * rem(); })[0] : null;
@@ -869,13 +869,7 @@
     else if (seriesItem) scrollEpisodes(sign * 3); else scrollBy(sign);
     drawEdges();
   }
-  function edgeWait() {
-    clearTimeout(edge.timer);
-    if (edge.steps < EDGE_STEPS) edge.timer = setTimeout(function () {
-      if (edge.at && edgeUnder() === edge.at) { edge.steps++; edgeStep(edge.at); edgeWait(); }
-    }, 1200);
-  }
-  function leaveEdge() { clearTimeout(edge.timer); edge.at = ''; edge.steps = 0; }
+  function leaveEdge() { edge.at = ''; }
   function pointerGone() { pointer = null; leaveEdge(); drawEdges(); }
   function pointerMoved(e) {
     pointer = { x: e.clientX, y: e.clientY };
@@ -884,10 +878,9 @@
     var d = edgeUnder(); if (!d) { leaveEdge(); return hover(e.target); }
     if (!isBigScreen) return;
     var towards = d === 'down' ? e.movementY > 0 : d === 'up' ? e.movementY < 0 : d === 'right' ? e.movementX > 0 : e.movementX < 0;
-    if (!towards) { if (d !== edge.at) leaveEdge(); else clearTimeout(edge.timer); return; }
-    if (d !== edge.at) { leaveEdge(); edge.at = d; }
-    if (Date.now() - edge.last < 500) return edgeWait();
-    edge.steps = 1; edgeStep(d); edgeWait();
+    if (!towards) { if (d !== edge.at) leaveEdge(); return; }
+    edge.at = d;
+    if (Date.now() - edge.last >= 500) edgeStep(d);
   }
   // The highlight goes with the pointer, so the place is not lost when the TV hides it.
   function hover(n) {
@@ -912,6 +905,15 @@
   // Browsers without `preventScroll` move these boxes on their own; the page already does it.
   [view, $('chips'), $('epView')].forEach(function (box) { box.addEventListener('scroll', function () { box.scrollTop = 0; box.scrollLeft = 0; }); });
 
+  // A slow TV queues the repeats of a held arrow and would go on moving long after it is released.
+  // Those that pile up while the page draws are dropped; a new press always counts.
+  var held = 0, movedAt = 0, HOLD_PACE = 100;
+  function isPiledUp(e) {
+    var again = e.repeat || held === e.keyCode; held = e.keyCode;
+    return again && !isOpen() && Date.now() - movedAt < HOLD_PACE;
+  }
+  document.addEventListener('keyup', function () { held = 0; });
+
   // Key codes: 10009 Samsung Back, 461 LG Back, 10252 Samsung play/pause, 427/428 and 33/34 channel up/down,
   // 10233/10232 and 176/177 next/previous track.
   document.addEventListener('keydown', function (e) {
@@ -924,7 +926,8 @@
     }
     else if (k >= 37 && k <= 40) {
       if (typing && (k === 39 || (k === 37 && $('q').value))) return;
-      moveFocus(['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'][k - 37]);
+      if (isPiledUp(e)) return e.preventDefault();
+      moveFocus(['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'][k - 37]); movedAt = Date.now();
     }
     else if (typing) { if (k !== 13) return; $('q').blur(); search().then(enterContent); }
     else if (k >= 48 && k <= 57) handleNumericKey(String(k - 48));
