@@ -90,7 +90,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navOptions
 import androidx.paging.PagingData
 import com.m3u.business.playlist.configuration.PlaylistConfigurationNavigation
-import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.data.repository.programme.ChannelWithProgramme
 import com.m3u.business.playlist.PlaylistNavigation
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.ThemeStyle

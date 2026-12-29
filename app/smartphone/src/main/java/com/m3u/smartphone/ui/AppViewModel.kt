@@ -14,7 +14,8 @@ import androidx.paging.filter
 import androidx.paging.insertHeaderItem
 import androidx.paging.map as pagingMap
 import androidx.work.WorkManager
-import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.data.repository.programme.ChannelWithProgramme
+import com.m3u.data.repository.programme.ProgrammeRepository
 import com.m3u.core.foundation.wrapper.Resource
 import com.m3u.core.foundation.wrapper.mapResource
 import com.m3u.core.foundation.wrapper.resource
@@ -60,6 +61,7 @@ import javax.inject.Inject
 class AppViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val channelRepository: ChannelRepository,
+    private val programmeRepository: ProgrammeRepository,
     private val extensionContributionRepository: ExtensionContributionRepository,
     private val workManager: WorkManager,
     private val tvRepository: TvRepository,
@@ -106,10 +108,7 @@ class AppViewModel @Inject constructor(
                     .flow
                     .map { data ->
                         data.pagingMap { channel ->
-                            ChannelWithProgramme(
-                                channel = channel,
-                                programme = null
-                            )
+                            withProgramme(channel)
                         }
                     }
             }
@@ -138,6 +137,7 @@ class AppViewModel @Inject constructor(
             contributions
                 .map { contribution -> contribution.channel }
                 .distinctBy { channel -> channel.id }
+                .map { channel -> withProgramme(channel) }
         }
         .flowOn(Dispatchers.IO)
 
@@ -148,16 +148,20 @@ class AppViewModel @Inject constructor(
         searchPlaylistUrl,
     ) { query, local, extensionResults, playlistUrl ->
         val promotedChannels = extensionResults.itemsFor(query)
-            .filter { channel -> playlistUrl == null || channel.playlistUrl == playlistUrl }
-        val promotedIds = promotedChannels.mapTo(mutableSetOf()) { channel -> channel.id }
+            .filter { item -> playlistUrl == null || item.channel.playlistUrl == playlistUrl }
+        val promotedIds = promotedChannels.mapTo(mutableSetOf()) { item -> item.channel.id }
         promotedChannels.asReversed().fold(
             local.filter { item -> item.channel.id !in promotedIds }
-        ) { paging, channel ->
-            paging.insertHeaderItem(
-                item = ChannelWithProgramme(channel = channel, programme = null)
-            )
+        ) { paging, item ->
+            paging.insertHeaderItem(item = item)
         }
     }
+
+    private suspend fun withProgramme(channel: Channel) = ChannelWithProgramme(
+        channel = channel,
+        programme = if (channel.relationId == null) null
+        else programmeRepository.getProgrammeCurrently(channel.id),
+    )
 
     /** A series found by the search. It has episodes to choose from, not a video of its own. */
     val series = MutableStateFlow<Channel?>(null)

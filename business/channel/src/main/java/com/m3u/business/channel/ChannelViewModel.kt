@@ -26,7 +26,9 @@ import com.m3u.data.database.model.isSeries
 import com.m3u.data.database.model.isVod
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
+import com.m3u.data.repository.programme.ChannelWithProgramme
 import com.m3u.data.repository.programme.ProgrammeRepository
+import com.m3u.data.repository.programme.withProgrammes
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.Neighbours
 import com.m3u.data.service.PlayerManager
@@ -43,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -251,7 +254,7 @@ class ChannelViewModel @Inject constructor(
 
     // the channels which is in the same category with the current channel
     // or the episodes which is in the same series.
-    val pagingChannels: Flow<PagingData<Channel>> = playlist.flatMapLatest { playlist ->
+    val pagingChannels: Flow<PagingData<ChannelWithProgramme>> = playlist.flatMapLatest { playlist ->
         playlist ?: return@flatMapLatest flowOf(PagingData.empty())
         Pager(PagingConfig(10)) {
             channelRepository.pagingAllByPlaylistUrl(
@@ -264,6 +267,24 @@ class ChannelViewModel @Inject constructor(
             .flow
     }
         .cachedIn(viewModelScope)
+        .withProgrammes(
+            playlist
+                .map { it?.url }
+                .distinctUntilChanged()
+                .flatMapLatest { url ->
+                    if (url == null) flowOf(emptyMap())
+                    else programmeRepository.observeProgrammesCurrently(url)
+                }
+        )
+
+    /** What is on the open channel now, if its guide says so. */
+    val programmeNow: StateFlow<Programme?> = channel
+        .map { channel -> channel?.takeIf { it.relationId != null }?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { id ->
+            if (id == null) flowOf(null) else programmeRepository.observeProgrammeCurrently(id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
     val programmes: Flow<PagingData<Programme>> = channel.flatMapLatest { channel ->
         channel ?: return@flatMapLatest flowOf(PagingData.empty())

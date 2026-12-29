@@ -14,12 +14,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.m3u.data.database.model.Programme
 import com.m3u.i18n.R.string
+import com.m3u.smartphone.ui.common.ProgrammeNow
 
 /** Says where the picture is while the phone only commands it. */
 @Composable
 internal fun TvControls(
     tvName: String,
+    programme: Programme?,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -36,6 +39,13 @@ internal fun TvControls(
             color = Color.White,
             textAlign = TextAlign.Center,
         )
+        if (programme != null) {
+            ProgrammeNow(
+                programme = programme,
+                color = Color.White.copy(0.8f),
+                timeColor = Color.White,
+            )
+        }
         TextButton(onClick = onDisconnect) {
             Text(stringResource(string.data_tv_disconnect))
         }

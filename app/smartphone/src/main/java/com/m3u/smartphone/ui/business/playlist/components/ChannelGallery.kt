@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import com.m3u.business.playlist.ChannelWithProgramme
+import com.m3u.data.repository.programme.ChannelWithProgramme
 import com.m3u.data.database.model.Channel
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.smartphone.ui.material.ktx.plus

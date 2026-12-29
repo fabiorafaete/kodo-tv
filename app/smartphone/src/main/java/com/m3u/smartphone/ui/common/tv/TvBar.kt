@@ -13,6 +13,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.m3u.i18n.R.string
+import com.m3u.smartphone.ui.common.ProgrammeNow
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 
 /** What is on the TV, for whoever left the player: leads back to its controls. */
@@ -37,6 +39,7 @@ internal fun TvBar(
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
     val title by viewModel.title.collectAsStateWithLifecycle()
+    val programme by viewModel.programme.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val spacing = LocalSpacing.current
 
@@ -64,6 +67,13 @@ internal fun TvBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    programme?.let {
+                        ProgrammeNow(
+                            programme = it,
+                            color = LocalContentColor.current.copy(0.8f),
+                            timeColor = LocalContentColor.current,
+                        )
+                    }
                     Text(
                         text = stringResource(string.ui_tv_playing_on, session?.device?.name.orEmpty()),
                         style = MaterialTheme.typography.bodySmall,

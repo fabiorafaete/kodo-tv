@@ -47,6 +47,7 @@ import com.m3u.core.foundation.util.basic.isNotEmpty
 import com.m3u.core.foundation.util.basic.title
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
+import com.m3u.data.database.model.Programme
 import com.m3u.data.service.Neighbours
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.channel.components.FormatsBottomSheet
@@ -108,6 +109,7 @@ fun ChannelRoute(
 
     val channels = viewModel.pagingChannels.collectAsLazyPagingItems()
     val programmes = viewModel.programmes.collectAsLazyPagingItems()
+    val programmeNow by viewModel.programmeNow.collectAsStateWithLifecycle()
     val programmeRange by viewModel.programmeRange.collectAsStateWithLifecycle()
 
     val programmeReminderIds by viewModel.programmeReminderIds.collectAsStateWithLifecycle()
@@ -268,6 +270,7 @@ fun ChannelRoute(
                 onLeaveMirror = onLeaveMirror,
                 playlist = playlist,
                 tvName = tv?.device?.name,
+                programmeNow = programmeNow,
                 onDisconnectTv = viewModel::disconnectTv,
                 neighbours = neighbours,
                 channel = channel,
@@ -336,6 +339,7 @@ private fun ChannelPlayer(
     playlist: Playlist?,
     channel: Channel?,
     tvName: String?,
+    programmeNow: Programme?,
     onDisconnectTv: () -> Unit,
     neighbours: Neighbours,
     isSeriesPlaylist: Boolean,
@@ -428,6 +432,7 @@ private fun ChannelPlayer(
         if (tvName != null && !isPanelExpanded) {
             TvControls(
                 tvName = tvName,
+                programme = programmeNow,
                 onDisconnect = onDisconnectTv,
                 modifier = Modifier.align(Alignment.TopCenter)
             )

@@ -151,4 +151,7 @@
     <string name="ui_search_clear">Clear search</string>
     <string name="ui_search_voice_prompt">Say what you are looking for</string>
     <string name="ui_search_voice_missing">Voice search is not available on this phone</string>
+    <string name="ui_programme_now">On now: %1$s, since %2$s</string>
+    <string name="ui_action_remind_programme">Remind me of this programme</string>
+    <string name="ui_action_cancel_programme_reminder">Cancel this reminder</string>
 </resources>

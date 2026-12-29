@@ -16,7 +16,6 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import androidx.paging.map as pagingMap
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkQuery
@@ -41,7 +40,9 @@ import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.media.MediaRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.playlist.PlaylistRefreshReason
+import com.m3u.data.repository.programme.ChannelWithProgramme
 import com.m3u.data.repository.programme.ProgrammeRepository
+import com.m3u.data.repository.programme.withProgrammes
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.Messager
 import com.m3u.data.service.PlayerManager
@@ -73,12 +74,6 @@ import timber.log.Timber
 import javax.inject.Inject
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-
-@Immutable
-data class ChannelWithProgramme(
-    val channel: Channel,
-    val programme: Programme?,
-)
 
 @HiltViewModel
 class PlaylistViewModel @Inject constructor(
@@ -277,8 +272,8 @@ class PlaylistViewModel @Inject constructor(
                 .map { it.toSet() }
                 .distinctUntilChanged()
                 .debounceAfterFirst(1.seconds)
-                .mapLatest {
-                    programmeRepository.getProgrammesCurrently(playlistUrl)
+                .flatMapLatest {
+                    programmeRepository.observeProgrammesCurrently(playlistUrl)
                 }
         }
         .stateIn(
@@ -335,33 +330,15 @@ class PlaylistViewModel @Inject constructor(
             started = SharingStarted.Lazily
         )
 
-    val channels: StateFlow<Map<String, Flow<PagingData<ChannelWithProgramme>>>> = combine(
-        channelPages,
-        currentProgrammes
-    ) { pages, currentProgrammes ->
-        pages.mapValues { (_, flow) ->
-            flow.withProgrammes(currentProgrammes)
+    val channels: StateFlow<Map<String, Flow<PagingData<ChannelWithProgramme>>>> = channelPages
+        .map { pages ->
+            pages.mapValues { (_, flow) -> flow.withProgrammes(currentProgrammes) }
         }
-    }
         .stateIn(
             scope = viewModelScope,
             initialValue = emptyMap(),
             started = SharingStarted.Lazily
         )
-
-    private fun Flow<PagingData<Channel>>.withProgrammes(
-        currentProgrammes: Map<String, Programme>
-    ): Flow<PagingData<ChannelWithProgramme>> {
-        return map { data ->
-            // Recreate the transform so paged channel items show refreshed programme metadata.
-            data.pagingMap { channel ->
-                ChannelWithProgramme(
-                    channel = channel,
-                    programme = channel.relationId?.let(currentProgrammes::get)
-                )
-            }
-        }
-    }
 
     private fun <T> Flow<T>.debounceAfterFirst(timeout: Duration): Flow<T> = channelFlow {
         var isFirst = true

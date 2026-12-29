@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -58,6 +59,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -74,10 +77,12 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Episode
 import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProgrammeRange
+import com.m3u.data.repository.programme.ChannelWithProgramme
 import com.m3u.data.service.MediaCommand
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.TimeUtils.formatEOrSh
 import com.m3u.smartphone.TimeUtils.toEOrSh
+import com.m3u.smartphone.ui.common.ProgrammeNow
 import com.m3u.smartphone.ui.common.helper.LocalHelper
 import com.m3u.smartphone.ui.material.components.FontFamilies
 import com.m3u.smartphone.ui.material.effects.BackStackEntry
@@ -99,7 +104,7 @@ internal fun PlayerPanel(
     isChannelsSupported: Boolean,
     isProgrammeSupported: Boolean,
     isPanelExpanded: Boolean,
-    channels: LazyPagingItems<Channel>,
+    channels: LazyPagingItems<ChannelWithProgramme>,
     programmes: LazyPagingItems<Programme>,
     programmeRange: ProgrammeRange,
     useVertical: Boolean,
@@ -252,7 +257,10 @@ internal fun PlayerPanel(
                                         Icon(
                                             imageVector = if (!inReminder) Icons.Outlined.Notifications
                                             else Icons.Rounded.NotificationsActive,
-                                            contentDescription = null
+                                            contentDescription = stringResource(
+                                                if (inReminder) string.ui_action_cancel_programme_reminder
+                                                else string.ui_action_remind_programme
+                                            )
                                         )
                                     }
                                 }
@@ -299,7 +307,7 @@ fun PlayerPanelImpl(
     isProgrammeSupported: Boolean,
     isPanelExpanded: Boolean,
     useVertical: Boolean,
-    channels: LazyPagingItems<Channel>,
+    channels: LazyPagingItems<ChannelWithProgramme>,
     programmes: LazyPagingItems<Programme>,
     programmeRange: ProgrammeRange,
     programmeReminderIds: List<Int>,
@@ -401,11 +409,12 @@ private fun ChannelGallery(
             is ChannelGalleryValue.PagingChannel -> {
                 val channels = value.channels
                 val channelId = value.channelId
-                items(channels.itemCount, key = channels.itemKey { it.id }) { i ->
-                    channels[i]?.let { channel ->
+                items(channels.itemCount, key = channels.itemKey { it.channel.id }) { i ->
+                    channels[i]?.let { (channel, programme) ->
                         val isPlaying = channel.id == channelId
                         ChannelGalleryItem(
                             channel = channel,
+                            programme = programme,
                             isPlaying = isPlaying,
                             isRoundedShape = !vertical
                         )
@@ -446,7 +455,7 @@ private fun ChannelGallery(
 @Immutable
 private sealed class ChannelGalleryValue {
     data class PagingChannel(
-        val channels: LazyPagingItems<Channel>,
+        val channels: LazyPagingItems<ChannelWithProgramme>,
         val channelId: Int
     ) : ChannelGalleryValue()
 
@@ -459,6 +468,7 @@ private sealed class ChannelGalleryValue {
 @Composable
 private fun ChannelGalleryItem(
     channel: Channel,
+    programme: Programme?,
     isPlaying: Boolean,
     isRoundedShape: Boolean,
     modifier: Modifier = Modifier
@@ -473,12 +483,21 @@ private fun ChannelGalleryItem(
     val contentColor = if (!isPlaying) MaterialTheme.colorScheme.onSurface
     else MaterialTheme.colorScheme.surfaceColorAtElevation(spacing.small)
     val text = composableOf {
-        Text(
-            text = channel.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold.takeIf { isPlaying },
-            modifier = Modifier.padding(spacing.medium)
-        )
+        Column(Modifier.padding(spacing.medium)) {
+            Text(
+                text = channel.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold.takeIf { isPlaying },
+            )
+            if (programme != null) {
+                ProgrammeNow(
+                    programme = programme,
+                    color = contentColor.copy(0.72f),
+                    timeColor = contentColor,
+                    modifier = Modifier.widthIn(max = 240.dp),
+                )
+            }
+        }
     }
     val onClick = lambda@{
         if (isPlaying) return@lambda
@@ -497,7 +516,7 @@ private fun ChannelGalleryItem(
             shape = AbsoluteRoundedCornerShape(spacing.medium),
             elevation = CardDefaults.cardElevation(spacing.none),
             onClick = onClick,
-            modifier = modifier
+            modifier = modifier.semantics { selected = isPlaying }
         ) {
             text()
         }
@@ -512,6 +531,7 @@ private fun ChannelGalleryItem(
             ),
             modifier = Modifier
                 .clickable(onClick = onClick)
+                .semantics { selected = isPlaying }
                 .then(modifier)
         )
     }
@@ -532,7 +552,7 @@ private fun ScrollToCurrentEffect(
                 LaunchedEffect(channels.itemCount) {
                     var index = -1
                     for (i in 0 until channels.itemCount) {
-                        if (channels[i]?.id == channelId) {
+                        if (channels[i]?.channel?.id == channelId) {
                             index = i
                             break
                         }

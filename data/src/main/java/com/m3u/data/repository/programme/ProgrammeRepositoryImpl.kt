@@ -153,6 +153,12 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
         ).associateBy { it.channelId }
     }
 
+    override fun observeProgrammeCurrently(channelId: Int): Flow<Programme?> =
+        everyMinute { getProgrammeCurrently(channelId) }
+
+    override fun observeProgrammesCurrently(playlistUrl: String): Flow<Map<String, Programme>> =
+        everyMinute { getProgrammesCurrently(playlistUrl) }
+
     private fun checkOrRefreshProgrammesOrThrowImpl(
         ownerPlaylistUrls: List<String>,
         epgUrls: List<String>,

@@ -30,4 +30,10 @@ interface ProgrammeRepository {
     suspend fun getById(id: Int): Programme?
     suspend fun getProgrammeCurrently(channelId: Int): Programme?
     suspend fun getProgrammesCurrently(playlistUrl: String): Map<String, Programme>
+
+    /** What is on a channel now, following the clock. */
+    fun observeProgrammeCurrently(channelId: Int): Flow<Programme?>
+
+    /** What is on each channel of the playlist now, by relation id, following the clock. */
+    fun observeProgrammesCurrently(playlistUrl: String): Flow<Map<String, Programme>>
 }

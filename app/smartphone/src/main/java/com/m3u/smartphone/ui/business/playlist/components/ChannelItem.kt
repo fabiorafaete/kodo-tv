@@ -29,34 +29,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
-import coil.size.Size
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Programme
 import com.m3u.i18n.R.string
-import com.m3u.smartphone.TimeUtils.formatEOrSh
-import com.m3u.core.foundation.ui.composableOf
+import com.m3u.smartphone.ui.common.ProgrammeNow
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
 import kotlin.time.Clock
 import kotlin.time.Instant
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -239,13 +230,7 @@ internal fun ChannelItem(
                             }
 
                             programme != null -> {
-                                Text(
-                                    text = programme.readText(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LocalContentColor.current.copy(0.56f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                ProgrammeNow(programme)
                             }
                         }
                     },
@@ -263,21 +248,4 @@ internal fun ChannelItem(
             }
         }
     }
-}
-
-@Composable
-internal fun Programme.readText(
-    timeColor: Color = MaterialTheme.colorScheme.secondary
-): AnnotatedString = buildAnnotatedString {
-    val formatLocale = LocalConfiguration.current.locales[0]
-
-    val start = Instant.fromEpochMilliseconds(start)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
-        .formatEOrSh(twelveHourClock = false, locale = formatLocale)
-    withStyle(
-        SpanStyle(color = timeColor, fontWeight = FontWeight.SemiBold)
-    ) {
-        append("[$start] ")
-    }
-    append(title)
 }
