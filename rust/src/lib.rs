@@ -1,3 +1,4 @@
+pub mod cast;
 pub mod continue_watching;
 pub mod dlna;
 pub mod http_client;
