@@ -64,7 +64,9 @@ The home has a row for every category and the lists have no limit: items are ask
 come into view. Holding an arrow moves at most ten times a second, and what a slow TV queued meanwhile is
 dropped, so the list stops when the arrow is released. On TV browsers that turn the arrows into a pointer,
 reaching an edge brings one more row and OK on the bar at the edge brings the next; resting there moves
-nothing. Back goes to the top.
+nothing. While a row can still
+go back, its left bar covers the menu beside it, so the pointer reaches it like the right one. Back goes to
+the top.
 A channel number opens as soon as no longer number could match, or 0.9 seconds after the last digit.
 
 ## Phones that freeze apps

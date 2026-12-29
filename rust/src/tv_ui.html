@@ -51,6 +51,7 @@
   #edgeUp { top: 0; } #edgeDown { bottom: 0; }
   #edgeLeft, #edgeRight { width: 2.4rem; }
   #edgeLeft { left: 14rem; } #edgeRight { right: 0; }
+  #edgeLeft.wide { left: 0; width: 16.4rem; }
   .empty { position: absolute; left: 0; top: 2rem; font-size: 1.15rem; color: var(--muted); max-width: 46rem; line-height: 1.5; }
 
   #series { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: var(--bg); z-index: 20; }
@@ -786,7 +787,7 @@
   }
 
   function activate(node) {
-    if (node.classList.contains('edge')) { leaveEdge(); edgeStep(node.getAttribute('data-edge')); return; }
+    if (node.classList.contains('edge')) { edgeStep(node.getAttribute('data-edge')); return; }
     if (node.classList.contains('nav')) { var v = node.getAttribute('data-view'); show(v); if (v === 'search') $('q').focus(); }
     else if (node.classList.contains('chip')) {
       all('.chip').forEach(function (c) { c.classList.toggle('on', c === node); c.setAttribute('aria-pressed', c === node ? 'true' : 'false'); });
@@ -853,6 +854,7 @@
   function drawEdges() {
     var can = reach(), box = view.getBoundingClientRect();
     ['up', 'down', 'left', 'right'].forEach(function (d) { $('edge' + d.charAt(0).toUpperCase() + d.slice(1)).classList.toggle('hide', !can[d]); });
+    $('edgeLeft').classList.toggle('wide', edge.at === 'left');
     if (can.row) [$('edgeLeft'), $('edgeRight')].forEach(function (n) {
       n.style.top = box.top + can.row.y - S.top + 2.4 * rem() + 'px'; n.style.height = n.style.lineHeight = can.row.h + 'px';
     });
@@ -870,17 +872,24 @@
     drawEdges();
   }
   function leaveEdge() { edge.at = ''; }
+  // The menu is where the screen ends on the left, so a pointer jumps over the narrow bar. While the
+  // row has something to go back to, the bar reaches the edge of the screen, as the right one does.
+  function goesBack(from, e) {
+    var start = view.getBoundingClientRect().left;
+    return isBigScreen && !!from && from.x >= start && e.clientX < start && e.movementX < 0 && !!reach().left;
+  }
   function pointerGone() { pointer = null; leaveEdge(); drawEdges(); }
   function pointerMoved(e) {
-    pointer = { x: e.clientX, y: e.clientY };
+    var from = pointer; pointer = { x: e.clientX, y: e.clientY };
     if (isOpen()) return leaveEdge();
+    if (goesBack(from, e)) edge.at = 'left';
     drawEdges();
-    var d = edgeUnder(); if (!d) { leaveEdge(); return hover(e.target); }
+    var d = edgeUnder(); if (!d) { leaveEdge(); drawEdges(); return hover(e.target); }
     if (!isBigScreen) return;
     var towards = d === 'down' ? e.movementY > 0 : d === 'up' ? e.movementY < 0 : d === 'right' ? e.movementX > 0 : e.movementX < 0;
     if (!towards) { if (d !== edge.at) leaveEdge(); return; }
     edge.at = d;
-    if (Date.now() - edge.last >= 500) edgeStep(d);
+    if (Date.now() - edge.last >= 500) edgeStep(d); else drawEdges();
   }
   // The highlight goes with the pointer, so the place is not lost when the TV hides it.
   function hover(n) {
