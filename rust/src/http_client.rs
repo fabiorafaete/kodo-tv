@@ -6,6 +6,9 @@ use reqwest::{Client, RequestBuilder, Response};
 /// connection and forgot about it, and the person waiting deserves to know.
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 
+/// Some providers lose a request now and then and answer the next one right away.
+const FIRST_ANSWER_LIMIT: Duration = Duration::from_secs(6);
+
 /// Builds a tuned HTTP client with connection pooling and TCP keep-alive for instant channel zapping.
 pub fn build_http_client() -> Client {
     Client::builder()
@@ -23,7 +26,23 @@ pub fn build_http_client() -> Client {
 /// Sends a request, giving up when the provider does not even begin to answer. What comes after the
 /// headers may take longer.
 pub async fn send_in_time(request: RequestBuilder) -> Result<Response, String> {
-    match tokio::time::timeout(ANSWER_LIMIT, request.send()).await {
+    send_within(ANSWER_LIMIT, request).await
+}
+
+/// Same as [`send_in_time`], but asks once more when the first request seems to have been lost. Both
+/// share the same limit, so nobody waits longer for a provider that is down.
+pub async fn send_again_if_lost(request: RequestBuilder) -> Result<Response, String> {
+    let Some(first) = request.try_clone() else {
+        return send_in_time(request).await;
+    };
+    match send_within(FIRST_ANSWER_LIMIT, first).await {
+        Err(e) if e == NO_ANSWER => send_within(ANSWER_LIMIT - FIRST_ANSWER_LIMIT, request).await,
+        answer => answer,
+    }
+}
+
+async fn send_within(limit: Duration, request: RequestBuilder) -> Result<Response, String> {
+    match tokio::time::timeout(limit, request.send()).await {
         Ok(answer) => answer.map_err(|e| e.to_string()),
         Err(_) => Err(NO_ANSWER.to_string()),
     }

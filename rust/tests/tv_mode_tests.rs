@@ -371,6 +371,30 @@ async fn a_video_that_takes_long_to_start_is_not_asked_for_again() {
 }
 
 #[tokio::test]
+async fn a_request_the_provider_lost_is_sent_again() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let app = Router::new().route("/movie/1.mp4", get(move || async move {
+        if count.fetch_add(1, Ordering::SeqCst) == 0 {
+            std::future::pending::<()>().await;
+        }
+        "video"
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    let started = std::time::Instant::now();
+    let video = reqwest::get(format!("http://{address}/proxy?target=http://{provider}/movie/1.mp4"))
+        .await
+        .unwrap();
+    assert_eq!(video.text().await.unwrap(), "video");
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    assert!(started.elapsed() < std::time::Duration::from_secs(12));
+}
+
+#[tokio::test]
 async fn the_page_can_tell_a_provider_that_is_down() {
     let state = Arc::new(AppState::new(ParsedCatalog::default()));
     let app = Router::new().route("/movie/2.mp4", get(|| async {
@@ -542,5 +566,5 @@ async fn a_provider_that_never_answers_is_given_up_in_time() {
     .await;
     assert_eq!(reply.status(), 502);
     assert!(started.elapsed() < Duration::from_secs(25));
-    assert_eq!(asked.load(Ordering::SeqCst), 1, "asking again would only make the wait longer");
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "once more in case the first was lost, then no more");
 }

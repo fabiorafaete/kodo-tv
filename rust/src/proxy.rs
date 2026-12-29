@@ -20,7 +20,7 @@ use tower_http::cors::CorsLayer;
 use crate::continue_watching::ContinueWatchingStore;
 use crate::dlna;
 use crate::relay::{self, Relays, Source};
-use crate::http_client::{build_http_client, fetch_playlist, fetch_text_with_retry, send_in_time};
+use crate::http_client::{build_http_client, fetch_playlist, fetch_text_with_retry, send_again_if_lost};
 use crate::models::{
     Channel, ContentKind, ContinueWatchingEntry, ParsedCatalog, TvCapabilities, TvSyncEvent,
 };
@@ -650,7 +650,7 @@ async fn open_upstream(
     if let Some(ua) = user_agent {
         req = req.header(header::USER_AGENT, ua);
     }
-    send_in_time(req).await.ok()
+    send_again_if_lost(req).await.ok()
 }
 
 /// Passes a video through without buffering it (Range-aware, so VOD can seek).
