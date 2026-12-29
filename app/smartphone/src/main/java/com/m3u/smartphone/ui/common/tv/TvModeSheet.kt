@@ -1,5 +1,9 @@
 package com.m3u.smartphone.ui.common.tv
 
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -43,6 +49,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.m3u.data.tv.mode.TvConnectResult
@@ -81,10 +88,15 @@ internal fun TvModeSheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
+            if ((step as? TvModeStep.Finished)?.result == TvConnectResult.OPENED) {
+                KeepRunningWithScreenOff()
+            }
             when (val current = step) {
-                TvModeStep.Choose -> DeviceList(devices, viewModel::connect)
+                TvModeStep.Choose -> DeviceList(devices, viewModel::connect, viewModel::openInBrowser)
+                TvModeStep.Preparing -> Progress(stringResource(string.ui_tv_mode_preparing))
                 is TvModeStep.Connecting -> Connecting(current.device)
                 is TvModeStep.EnterCode -> CodeEntry(current.device, viewModel::submitCode)
+                is TvModeStep.Browser -> BrowserAddress(current.problem, session, viewModel::reset)
                 is TvModeStep.Finished -> Outcome(
                     device = current.device,
                     result = current.result,
@@ -92,8 +104,26 @@ internal fun TvModeSheet(
                     onChooseAnother = viewModel::reset,
                 )
             }
-            session?.let { ActiveSession(it, viewModel::stop) }
+            // While it starts, a second tap would land on the button that turns it off.
+            session?.takeIf { step != TvModeStep.Preparing }?.let { ActiveSession(it, step !is TvModeStep.Browser, viewModel::stop) }
         }
+    }
+}
+
+/** Asks Android, once per connection and only while it is missing, not to pause the app. */
+@SuppressLint("BatteryLife") // The TV depends on the phone while its screen is off.
+@Composable
+private fun KeepRunningWithScreenOff() {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        val power = context.getSystemService(PowerManager::class.java)
+        if (power.isIgnoringBatteryOptimizations(context.packageName)) return@LaunchedEffect
+        val request = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            "package:${context.packageName}".toUri(),
+        )
+        // Some TV boxes and tablets do not have this screen.
+        runCatching { context.startActivity(request) }
     }
 }
 
@@ -101,6 +131,7 @@ internal fun TvModeSheet(
 private fun DeviceList(
     devices: List<TvDevice>,
     onSelect: (TvDevice) -> Unit,
+    onOpenInBrowser: () -> Unit,
 ) {
     Text(
         text = stringResource(string.ui_tv_mode_description),
@@ -133,6 +164,7 @@ private fun DeviceList(
             if (devices.isEmpty()) string.ui_tv_mode_searching else string.ui_tv_mode_searching_more
         )
     )
+    TextButton(onClick = onOpenInBrowser) { Text(stringResource(string.ui_tv_mode_browser)) }
 }
 
 @Composable
@@ -181,6 +213,33 @@ private fun CodeEntry(device: TvDevice, onSubmit: (String) -> Unit) {
 }
 
 @Composable
+private fun BrowserAddress(problem: TvConnectResult?, session: TvSession?, onBack: () -> Unit) {
+    val text = when {
+        problem != null -> problemText(problem)
+        session?.connectedHost != null -> stringResource(string.ui_tv_mode_browser_connected)
+        else -> stringResource(string.ui_tv_mode_browser_address, session?.address.orEmpty())
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    TextButton(onClick = onBack) { Text(stringResource(string.ui_tv_mode_choose_tv)) }
+}
+
+@Composable
+private fun problemText(result: TvConnectResult): String = stringResource(
+    when (result) {
+        TvConnectResult.DENIED -> string.ui_tv_mode_denied
+        TvConnectResult.WRONG_CODE -> string.ui_tv_mode_wrong_code
+        TvConnectResult.UNREACHABLE -> string.ui_tv_mode_unreachable
+        TvConnectResult.NO_WIFI -> string.ui_tv_mode_no_wifi
+        TvConnectResult.EMPTY_LIBRARY -> string.ui_tv_mode_empty_library
+        else -> string.ui_tv_mode_not_loaded
+    }
+)
+
+@Composable
 private fun Outcome(
     device: TvDevice,
     result: TvConnectResult,
@@ -193,12 +252,7 @@ private fun Outcome(
             TvConnectResult.PICK_SOURCE ->
                 stringResource(string.ui_tv_mode_pick_source, device.name)
 
-            TvConnectResult.NOT_LOADED -> stringResource(string.ui_tv_mode_not_loaded)
-            TvConnectResult.DENIED -> stringResource(string.ui_tv_mode_denied)
-            TvConnectResult.WRONG_CODE -> stringResource(string.ui_tv_mode_wrong_code)
-            TvConnectResult.UNREACHABLE -> stringResource(string.ui_tv_mode_unreachable)
-            TvConnectResult.NO_WIFI -> stringResource(string.ui_tv_mode_no_wifi)
-            TvConnectResult.EMPTY_LIBRARY -> stringResource(string.ui_tv_mode_empty_library)
+            else -> problemText(result)
         },
         style = MaterialTheme.typography.bodyLarge,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -214,8 +268,8 @@ private fun Outcome(
 }
 
 @Composable
-private fun ActiveSession(session: TvSession, onStop: () -> Unit) {
-    if (session.connectedHost == null) {
+private fun ActiveSession(session: TvSession, showAddress: Boolean, onStop: () -> Unit) {
+    if (showAddress && session.connectedHost == null) {
         Text(
             text = stringResource(string.ui_tv_mode_address, session.address),
             style = MaterialTheme.typography.bodySmall,

@@ -99,9 +99,11 @@ class ForyouViewModel @Inject constructor(
     ) { channels, continueItems, playedRecently ->
         val cwSpecs = continueItems
             .mapNotNull { ch ->
-                val pos = playerManager.getCwPosition(ch.url)
-                if (pos > 0L) Recommend.CwSpec(ch, pos) else null
+                playerManager.getContinuePosition(ch)?.let { position ->
+                    Recommend.CwSpec(ch, position, playerManager.getCurrentEpisode(ch)?.title)
+                }
             }
+            .take(MAX_CONTINUE_WATCHING)
         val fallbackCw = if (cwSpecs.isEmpty()) {
             playedRecently?.let {
                 val pos = playerManager.getCwPosition(it.url)
@@ -141,8 +143,15 @@ class ForyouViewModel @Inject constructor(
             started = SharingStarted.Lazily
         )
 
+    suspend fun getCurrentEpisode(series: Channel): XtreamEpisodeInfo? =
+        playerManager.getCurrentEpisode(series)
+
     val query = MutableStateFlow<String>("")
 
     suspend fun getPlaylist(playlistUrl: String): Playlist? =
         playlistRepository.get(playlistUrl)
+
+    private companion object {
+        const val MAX_CONTINUE_WATCHING = 12
+    }
 }

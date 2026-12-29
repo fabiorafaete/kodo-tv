@@ -21,8 +21,11 @@ import javax.inject.Inject
 @Immutable
 sealed interface TvModeStep {
     data object Choose : TvModeStep
+    data object Preparing : TvModeStep
     data class Connecting(val device: TvDevice) : TvModeStep
     data class EnterCode(val device: TvDevice) : TvModeStep
+    /** Only the address, for any browser of the network. [problem] is null once it is ready. */
+    data class Browser(val problem: TvConnectResult?) : TvModeStep
     data class Finished(val device: TvDevice, val result: TvConnectResult) : TvModeStep
 }
 
@@ -54,6 +57,12 @@ class TvModeViewModel @Inject constructor(
             }
             _step.value = TvModeStep.Finished(device, result)
         }
+    }
+
+    fun openInBrowser() {
+        connection?.cancel()
+        _step.value = TvModeStep.Preparing
+        connection = viewModelScope.launch { _step.value = TvModeStep.Browser(tvMode.start()) }
     }
 
     fun submitCode(code: String) {

@@ -122,7 +122,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.pauseOrContinue(true)
+        viewModel.continueUnlessOnTv()
     }
 
     override fun onPause() {

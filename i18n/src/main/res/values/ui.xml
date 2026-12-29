@@ -139,6 +139,11 @@
     <string name="ui_tv_mode_empty_library">Add a playlist before using the TV.</string>
     <string name="ui_tv_mode_retry">Try again</string>
     <string name="ui_tv_mode_choose_another">Choose another TV</string>
+    <string name="ui_tv_mode_preparing">Preparing the address. It takes a few seconds.</string>
+    <string name="ui_tv_mode_browser">Open in a browser, without choosing a TV</string>
+    <string name="ui_tv_mode_browser_address">In the browser of the computer or TV, on the same Wi-Fi, open: %1$s</string>
+    <string name="ui_tv_mode_browser_connected">Ready. Kodo TV is open in the browser.</string>
+    <string name="ui_tv_mode_choose_tv">Choose a TV</string>
     <string name="ui_tv_mode_address">If nothing else works, open this in the TV browser: %1$s</string>
     <string name="ui_tv_mode_active">TV mode is on. While it is, devices on this Wi-Fi can see your channel list.</string>
     <string name="ui_action_open">Open</string>

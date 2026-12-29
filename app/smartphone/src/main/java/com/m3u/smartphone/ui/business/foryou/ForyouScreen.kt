@@ -119,7 +119,13 @@ fun ForyouRoute(
                     val playlist = viewModel.getPlaylist(channel.playlistUrl)
                     when {
                         playlist?.isSeries == true -> {
-                            viewModel.series.value = channel
+                            val episode = viewModel.getCurrentEpisode(channel)
+                            if (episode != null) {
+                                helper.play(MediaCommand.XtreamEpisode(channel.id, episode))
+                                navigateToChannel()
+                            } else {
+                                viewModel.series.value = channel
+                            }
                         }
 
                         else -> {

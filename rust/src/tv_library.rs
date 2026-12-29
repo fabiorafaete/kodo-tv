@@ -40,6 +40,9 @@ pub struct TvItem {
     pub favorite: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
+    /// The episode a series goes on with; an episode names itself here when it is the one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_episode: Option<String>,
     /// How the TV should play it: `hls`, `ts` or `file`.
     pub format: &'static str,
     #[serde(skip)]
@@ -64,6 +67,7 @@ impl TvItem {
             favorite: false,
             position_ms: 0,
             duration_ms: 0,
+            current_episode: None,
             url,
             user_agent: None,
         }
@@ -82,6 +86,8 @@ pub struct TvLibrary {
     index: HashMap<String, usize>,
     /// Ids in the order they were last watched.
     continue_ids: Vec<String>,
+    /// Where the phone left episodes that were not opened here yet.
+    resume_ms: HashMap<String, u64>,
     pub accent: Option<String>,
 }
 
@@ -95,7 +101,8 @@ pub struct Filter<'a> {
 
 impl TvLibrary {
     /// Reads the tab separated export written by the app:
-    /// `A <accent>` | `I kind id fav position category title cover url user_agent` | `C id`
+    /// `A <accent>` | `I kind id fav position category title cover url user_agent` | `E series episode position` |
+    /// `C id`
     pub fn from_reader(reader: impl BufRead) -> Self {
         let mut library = Self::default();
         let mut next_number = 1;
@@ -103,6 +110,13 @@ impl TvLibrary {
             let f: Vec<&str> = line.split('\t').collect();
             match f.as_slice() {
                 ["A", accent] => library.accent = Some(accent.to_string()),
+                ["E", series, episode, position] => {
+                    let id = format!("{series}e{episode}");
+                    library.resume_ms.insert(id.clone(), position.parse().unwrap_or(0));
+                    if let Some(series) = library.get_mut(series) {
+                        series.current_episode = Some(id);
+                    }
+                }
                 ["C", id] => library.continue_ids.push(id.to_string()),
                 ["I", kind, id, fav, position, category, title, cover, url, ua] => {
                     let Some(kind) = Kind::parse(kind) else {
@@ -145,12 +159,14 @@ impl TvLibrary {
     pub fn adopt_episodes(&mut self, previous: &mut TvLibrary) {
         let continuing = std::mem::take(&mut previous.continue_ids);
         for item in std::mem::take(&mut previous.items) {
-            let series = item.id.split_once('e').map(|(series, _)| series);
-            if item.kind == Kind::Episode && series.is_some_and(|s| self.index.contains_key(s)) {
-                if continuing.contains(&item.id) {
-                    self.continue_ids.insert(0, item.id.clone());
-                }
+            if item.kind == Kind::Episode && series_of(&item.id).is_some_and(|s| self.get(s).is_some()) {
                 self.insert(item);
+            } else if item.kind == Kind::Series && continuing.contains(&item.id) {
+                let Some(series) = self.get_mut(&item.id) else { continue };
+                series.current_episode = item.current_episode;
+                if !self.continue_ids.contains(&item.id) {
+                    self.continue_ids.insert(0, item.id);
+                }
             }
         }
     }
@@ -220,6 +236,29 @@ impl TvLibrary {
         (total, page)
     }
 
+    /// Adds what is known about an episode the IPTV server has just listed, and keeps it.
+    pub fn adopt_episode(&mut self, mut episode: TvItem) -> TvItem {
+        if let Some(known) = self.get(&episode.id) {
+            episode.position_ms = known.position_ms;
+            episode.duration_ms = episode.duration_ms.max(known.duration_ms);
+        } else if let Some(position) = self.resume_ms.get(&episode.id) {
+            episode.position_ms = *position;
+        }
+        self.insert(episode.clone());
+        let series = series_of(&episode.id).and_then(|s| self.get(s));
+        if series.is_some_and(|s| s.current_episode.as_ref() == Some(&episode.id)) {
+            episode.current_episode = Some(episode.id.clone());
+        }
+        episode
+    }
+
+    /// Episodes are kept in the order the series has them.
+    fn episode_after(&self, id: &str) -> Option<String> {
+        let prefix = format!("{}e", series_of(id)?);
+        let start = self.index.get(id)? + 1;
+        self.items[start..].iter().find(|i| i.id.starts_with(&prefix)).map(|i| i.id.clone())
+    }
+
     pub fn continue_watching(&self) -> Vec<TvItem> {
         self.continue_ids
             .iter()
@@ -228,7 +267,8 @@ impl TvLibrary {
             .collect()
     }
 
-    /// Stores progress. Finished titles leave "continue watching".
+    /// Stores progress. A finished film leaves "continue watching"; a series goes on with its next
+    /// episode and only leaves after the last one.
     pub fn update_progress(&mut self, id: &str, position_ms: u64, duration_ms: u64) -> bool {
         let Some(item) = self.get_mut(id) else {
             return false;
@@ -236,16 +276,40 @@ impl TvLibrary {
         if item.kind == Kind::Live {
             return false;
         }
-        let finished = duration_ms > 0 && position_ms as f64 / duration_ms as f64 >= 0.92;
+        let finished = is_near_end(position_ms, duration_ms);
+        let is_episode = item.kind == Kind::Episode;
         item.position_ms = if finished { 0 } else { position_ms };
         item.duration_ms = duration_ms;
-        self.continue_ids.retain(|other| other != id);
-        if !finished {
-            self.continue_ids.insert(0, id.to_string());
+        let (listed, watching) = match series_of(id).filter(|_| is_episode) {
+            Some(series) => {
+                let current = if finished { self.episode_after(id) } else { Some(id.to_string()) };
+                let watching = current.is_some();
+                if let Some(series) = self.get_mut(series) {
+                    series.current_episode = current;
+                }
+                (series, watching)
+            }
+            None => (id, !finished),
+        };
+        self.continue_ids.retain(|other| other != listed);
+        if watching {
+            self.continue_ids.insert(0, listed.to_string());
             self.continue_ids.truncate(20);
         }
         true
     }
+}
+
+/// Series an episode belongs to: ids are `c<series>e<episode>`.
+pub fn series_of(episode_id: &str) -> Option<&str> {
+    episode_id.split_once('e').map(|(series, _)| series)
+}
+
+/// Only the credits are left: the last 5%, at most five minutes. The app applies the same rule.
+fn is_near_end(position_ms: u64, duration_ms: u64) -> bool {
+    let shortest = (duration_ms / 10).min(30_000);
+    let credits = (duration_ms / 20).clamp(shortest, 300_000);
+    duration_ms > 0 && duration_ms.saturating_sub(position_ms) <= credits
 }
 
 fn format_of(url: &str, kind: Kind) -> &'static str {
@@ -386,7 +450,7 @@ mod tests {
         assert_eq!(lib.continue_watching()[0].position_ms, 45_000);
         assert!(lib.update_progress("c3", 60_000, 100_000));
         assert_eq!(lib.get("c3").unwrap().position_ms, 60_000);
-        lib.update_progress("c3", 95_000, 100_000);
+        lib.update_progress("c3", 98_000, 100_000);
         assert!(lib.continue_watching().is_empty());
         assert!(!lib.update_progress("c1", 1, 1));
     }
@@ -402,8 +466,39 @@ mod tests {
         let mut new = sample();
         new.adopt_episodes(&mut old);
         assert_eq!(new.get(&id).unwrap().position_ms, 20_000);
-        assert_eq!(new.continue_watching()[0].id, id);
+        assert_eq!(new.continue_watching()[0].id, "c4");
+        assert_eq!(new.get("c4").unwrap().current_episode.as_ref(), Some(&id));
         assert_eq!(new.len(), 5);
+    }
+
+    #[test]
+    fn a_series_stays_until_its_last_episode_ends() {
+        let mut lib = sample();
+        let json = r#"{"episodes":{"1":[{"id":"8","episode_num":1,"season":1}],"2":[{"id":"9","episode_num":1,"season":2}]}}"#;
+        for episode in parse_episodes(json, lib.get("c4").unwrap()) {
+            lib.adopt_episode(episode);
+        }
+        let current = |lib: &TvLibrary| lib.get("c4").unwrap().current_episode.clone();
+        lib.update_progress("c4e8", 600_000, 1_200_000);
+        assert_eq!(current(&lib).as_deref(), Some("c4e8"));
+        lib.update_progress("c4e8", 1_190_000, 1_200_000);
+        assert_eq!(current(&lib).as_deref(), Some("c4e9"));
+        assert_eq!(lib.continue_watching()[0].id, "c4");
+        lib.update_progress("c4e9", 1_190_000, 1_200_000);
+        assert_eq!(current(&lib), None);
+        assert!(lib.continue_watching().iter().all(|i| i.id != "c4"));
+    }
+
+    #[test]
+    fn goes_on_with_the_episode_the_phone_stopped_at() {
+        let export = "I\tseries\tc4\t0\t0\tDrama\tA Série\t\thttp://s/series/u/p/30\t\nE\tc4\t8\t70000\nC\tc4\n";
+        let mut lib = TvLibrary::from_reader(export.as_bytes());
+        assert_eq!(lib.continue_watching()[0].current_episode.as_deref(), Some("c4e8"));
+        let json = r#"{"episodes":[[{"id":"8","episode_num":1,"season":1}]]}"#;
+        let episode = parse_episodes(json, lib.get("c4").unwrap()).remove(0);
+        let episode = lib.adopt_episode(episode);
+        assert_eq!(episode.position_ms, 70_000);
+        assert!(episode.current_episode.is_some());
     }
 
     #[test]

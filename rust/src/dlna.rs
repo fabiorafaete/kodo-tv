@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
@@ -200,11 +200,7 @@ async fn control(
             let Some(page) = page else {
                 return soap_fault(701, "No such object");
             };
-            let didl = format!(
-                "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
-xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">{}</DIDL-Lite>",
-                page.entries.concat()
-            );
+            let didl = didl(&page.entries.concat());
             soap(
                 CONTENT_DIRECTORY,
                 "Browse",
@@ -311,6 +307,13 @@ async fn children(
     }))
 }
 
+pub(crate) fn didl(entries: &str) -> String {
+    format!(
+        "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
+xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">{entries}</DIDL-Lite>"
+    )
+}
+
 fn container(id: &str, parent: &str, name: &str) -> String {
     format!(
         "<container id=\"{}\" parentID=\"{}\" restricted=\"1\"><dc:title>{}</dc:title>\
@@ -321,7 +324,7 @@ fn container(id: &str, parent: &str, name: &str) -> String {
     )
 }
 
-fn item_entry(item: &TvItem, parent: &str, base: &str) -> String {
+pub(crate) fn item_entry(item: &TvItem, parent: &str, base: &str) -> String {
     if item.kind == Kind::Series {
         return container(&format!("s:{}", item.id), parent, &item.name);
     }
@@ -358,6 +361,7 @@ fn media_type(item: &TvItem) -> (&'static str, &'static str) {
 
 async fn stream(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path((_, id)): Path<(String, String)>,
     method: Method,
     headers: HeaderMap,
@@ -372,7 +376,7 @@ async fn stream(
     } else if is_hls {
         crate::proxy::hls_as_ts(state, item.url.clone(), item.user_agent.clone()).await
     } else {
-        crate::proxy::pipe(&state, &item.url, item.user_agent.as_deref(), &headers).await
+        crate::proxy::pipe(state, peer.ip(), &item, method != Method::HEAD, &headers).await
     };
     let out = response.headers_mut();
     out.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));
@@ -408,14 +412,14 @@ fn soap_fault(code: u16, message: &str) -> Response {
 }
 
 /// Enough XML for the flat SOAP arguments TVs send; ids are ours, so no entities are expected.
-fn tag(body: &str, name: &str) -> Option<String> {
+pub(crate) fn tag(body: &str, name: &str) -> Option<String> {
     let open = body.find(&format!("<{name}"))?;
     let start = open + body[open..].find('>')? + 1;
     let end = start + body[start..].find(&format!("</{name}>"))?;
     Some(body[start..end].trim().to_string())
 }
 
-fn escape(value: &str) -> String {
+pub(crate) fn escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {

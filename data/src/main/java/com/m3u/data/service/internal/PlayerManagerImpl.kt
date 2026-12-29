@@ -60,6 +60,7 @@ import com.m3u.data.api.ProviderOkhttpClient
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.copyXtreamEpisode
+import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.database.model.copyXtreamSeries
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
@@ -72,6 +73,7 @@ import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.PlayerManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.http.Url
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -124,6 +126,8 @@ class PlayerManagerImpl @Inject constructor(
         directory = context.cacheDir.resolve("channel-preferences"),
         appVersion = publisher.versionCode
     )
+
+    private val currentEpisodes = CurrentEpisodeStore(context)
 
     private val continueWatchingCondition = ContinueWatchingCondition.getInstance<Player>()
 
@@ -734,7 +738,8 @@ class PlayerManagerImpl @Inject constructor(
         return DefaultTrackSelector(context).apply {
             setParameters(
                 buildUponParameters()
-                    .setForceHighestSupportedBitrate(true)
+                    // The quality follows the connection; forcing the highest one made it stall.
+                    .setForceHighestSupportedBitrate(false)
                     .setTunnelingEnabled(tunneling)
             )
         }
@@ -1068,6 +1073,42 @@ class PlayerManagerImpl @Inject constructor(
         )
     }
 
+    override suspend fun getContinuePosition(channel: Channel): Long? {
+        val episode = getCurrentEpisode(channel)
+            ?: return getCwPosition(channel.url).takeIf { it > 0L }
+        return getCwPosition(channel.copyXtreamEpisode(episode).url).coerceAtLeast(0L)
+    }
+
+    override suspend fun getCurrentEpisode(series: Channel): XtreamEpisodeInfo? =
+        withContext(Dispatchers.IO) { currentEpisodes[series.url] }
+
+    override suspend fun setCurrentEpisode(series: Channel, episode: XtreamEpisodeInfo?) {
+        withContext(Dispatchers.IO) {
+            if (currentEpisodes[series.url] != episode) currentEpisodes[series.url] = episode
+        }
+    }
+
+    /** @return false when it could not be found out what comes after a finished episode. */
+    private suspend fun storeEpisodeProgress(command: MediaCommand?, finished: Boolean): Boolean {
+        if (command !is MediaCommand.XtreamEpisode) return true
+        val series = channelRepository.get(command.channelId) ?: return true
+        if (!finished) {
+            setCurrentEpisode(series, command.episode)
+            return true
+        }
+        val episodes = try {
+            playlistRepository.readEpisodesOrThrow(series)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            timber.w(e, "Episodes unavailable")
+            return false
+        }
+        val index = episodes.indexOfFirst { it.id == command.episode.id }
+        setCurrentEpisode(series, if (index < 0) null else episodes.getOrNull(index + 1))
+        return true
+    }
+
     private suspend fun onPlaybackIdle() {}
     private suspend fun onPlaybackBuffering() {}
 
@@ -1116,6 +1157,7 @@ class PlayerManagerImpl @Inject constructor(
             providerSessionState.isCurrent(generation)
         ) {
             resetContinueWatching(channelUrl)
+            storeEpisodeProgress(mediaCommand.value, finished = true)
         }
     }
 
@@ -1163,17 +1205,19 @@ class PlayerManagerImpl @Inject constructor(
             timber.w("failed to storeContinueWatching, playback is not supported.")
             return
         }
+        val command = mediaCommand.value
+        var isEndStored = false
         playbackPosition
             .sample(5.seconds)
             .collect { newCwPosition ->
                 timber.d("storeContinueWatching, received new position: $newCwPosition")
                 if (newCwPosition == -1L) return@collect
-                val channelPreference = getChannelPreference(channelUrl)
-                addChannelPreference(
-                    channelUrl,
-                    channelPreference?.copy(cwPosition = newCwPosition)
-                        ?: ChannelPreference(cwPosition = newCwPosition)
-                )
+                val duration = withContext(Dispatchers.Main) { player.value?.contentDuration ?: -1L }
+                val finished = isNearEnd(newCwPosition, duration)
+                setCwPosition(channelUrl, if (finished) -1L else newCwPosition)
+                if (!finished || !isEndStored) {
+                    isEndStored = storeEpisodeProgress(command, finished) && finished
+                }
             }
     }
 

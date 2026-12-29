@@ -53,6 +53,11 @@ interface PlayerManager {
     suspend fun onResetPlayback(channelUrl: String)
     suspend fun getCwPosition(channelUrl: String): Long
     suspend fun setCwPosition(channelUrl: String, position: Long)
+
+    /** Where to go on with a film, or with the current episode of a series; null when finished. */
+    suspend fun getContinuePosition(channel: Channel): Long?
+    suspend fun getCurrentEpisode(series: Channel): XtreamEpisodeInfo?
+    suspend fun setCurrentEpisode(series: Channel, episode: XtreamEpisodeInfo?)
     suspend fun reloadThumbnail(channelUrl: String): Uri?
     suspend fun syncThumbnail(channelUrl: String): Uri?
 }

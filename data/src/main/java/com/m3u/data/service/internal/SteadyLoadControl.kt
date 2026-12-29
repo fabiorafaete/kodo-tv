@@ -10,18 +10,19 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 private const val MEBIBYTE = 1024L * 1024L
 
 /**
- * Fast start (500 ms) with up to 60 s ahead and 30 s behind for instant rewind.
+ * Starts with 1 s stored and goes on after a pause with 4 s, so that one hiccup is not followed by
+ * another. Keeps up to 60 s ahead and 15 s behind for instant rewind.
  *
- * Memory is bounded: past [targetBufferBytes] only the 15 s minimum keeps loading, so high bitrate
+ * Memory is bounded: past [targetBufferBytes] only the 30 s minimum keeps loading, so high bitrate
  * streams cannot push the app out of memory.
  */
 @OptIn(UnstableApi::class)
 internal fun SteadyLoadControl(): LoadControl = DefaultLoadControl.Builder()
     .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
-    .setBufferDurationsMs(15_000, 60_000, 500, 1_500)
+    .setBufferDurationsMs(30_000, 60_000, 1_000, 4_000)
     .setTargetBufferBytes(targetBufferBytes(Runtime.getRuntime().maxMemory()))
     .setPrioritizeTimeOverSizeThresholds(true)
-    .setBackBuffer(30_000, true)
+    .setBackBuffer(15_000, true)
     .build()
 
 /** A quarter of the heap, within limits that suit both small and large devices. */

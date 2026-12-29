@@ -33,8 +33,12 @@ internal class TvLibraryExporter @Inject constructor(
         try {
             val playlists = playlistDao.getAll().associateBy { it.url }
             val continuing = channelDao.observeContinueWatchingVodAndSeries().first()
-                .associate { it.id to playerManager.getCwPosition(it.url) }
-                .filterValues { it > 0L }
+                .mapNotNull { item -> playerManager.getContinuePosition(item)?.let { item to it } }
+                .take(MAX_CONTINUING)
+            val episodes = continuing.mapNotNull { (item, position) ->
+                playerManager.getCurrentEpisode(item)?.id?.let { "E\tc${item.id}\t$it\t$position" }
+            }
+            val positions = continuing.associate { (item, position) -> item.id to position }
             val accent = settings.themePreferences().first().selection.argb
             file.bufferedWriter().use { out ->
                 out.append("A\t#%06x\n".format(readableAccent(accent)))
@@ -43,12 +47,13 @@ internal class TvLibraryExporter @Inject constructor(
                     val page = channelDao.getVisibleAfter(lastId, PAGE_SIZE)
                     page.forEach { channel ->
                         val line = playlists[channel.playlistUrl]
-                            ?.let { tvLibraryLine(channel, it, continuing[channel.id] ?: 0L) }
+                            ?.let { tvLibraryLine(channel, it, positions[channel.id] ?: 0L) }
                         if (line != null) out.append(line).append('\n')
                     }
                     lastId = page.lastOrNull()?.id ?: break
                 }
-                continuing.keys.forEach { id -> out.append("C\tc$id\n") }
+                episodes.forEach { out.append(it).append('\n') }
+                positions.keys.forEach { id -> out.append("C\tc$id\n") }
             }
             SmartIptvNative.loadTvLibrary(file.absolutePath)
         } finally {
@@ -58,6 +63,7 @@ internal class TvLibraryExporter @Inject constructor(
 
     private companion object {
         const val PAGE_SIZE = 2_000
+        const val MAX_CONTINUING = 20
     }
 }
 

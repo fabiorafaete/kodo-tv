@@ -265,7 +265,9 @@ private fun CwContent(spec: Recommend.CwSpec) {
         },
         secondaryContent = composableOf<ColumnScope>(spec.position >= 0L) {
             Text(
-                text = timezone,
+                text = listOfNotNull(spec.episode, timezone)
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" • "),
                 maxLines = 1
             )
         },

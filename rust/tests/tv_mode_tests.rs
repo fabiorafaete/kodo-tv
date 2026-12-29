@@ -1,16 +1,18 @@
 //! TV mode as seen by another device on the Wi-Fi.
 
 use std::net::{IpAddr, UdpSocket};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::{header, HeaderMap};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use smart_iptv_core::models::ParsedCatalog;
 use smart_iptv_core::proxy::{start_server, AppState};
 use smart_iptv_core::tv_library::TvLibrary;
+use smart_iptv_core::tv_player;
 
 /// Address of this machine on the network, so requests do not look like they come from the phone.
 fn lan_ip() -> Option<IpAddr> {
@@ -87,20 +89,35 @@ async fn other_devices_need_tv_mode_and_the_code() {
     assert_eq!(status(home.clone(), None).await, 403);
     assert_eq!(status(format!("{}/proxy?target={}/a", s.lan, s.upstream), None).await, 403);
     assert_eq!(status(format!("{}/111111", s.lan), None).await, 403);
+    assert_eq!(status(home.clone(), Some("kodo_tv=482914".into())).await, 403);
     let entry = tv.get(format!("{}/482913", s.lan)).send().await.unwrap();
     assert_eq!(entry.status(), 302);
     let cookie = entry.headers()[header::SET_COOKIE].to_str().unwrap();
     let cookie = Some(cookie.split(';').next().unwrap().to_string());
     assert_eq!(status(home.clone(), cookie.clone()).await, 200);
-    assert_eq!(status(home.clone(), Some("kodo_tv=482914".into())).await, 403);
 
+    s.state.set_tv_access("", "", None, 0);
+    assert_eq!(status(home, cookie).await, 403, "closing cuts the TV off");
+
+    s.state.set_tv_access("482913", "", None, 0);
     for _ in 0..40 {
         status(format!("{}/000000", s.lan), None).await;
     }
     assert_eq!(status(format!("{}/482913", s.lan), None).await, 403, "guessing locks sign-in");
-    assert_eq!(status(home.clone(), cookie.clone()).await, 200, "the open TV keeps working");
-    s.state.set_tv_access("", "", None, 0);
-    assert_eq!(status(home, cookie).await, 403, "closing cuts the TV off");
+}
+
+#[tokio::test]
+async fn a_browser_without_cookies_stays_in_after_opening_the_address() {
+    let Some(s) = setup().await else { return };
+    let client = reqwest::Client::new();
+    let menu = format!("{}/api/tv/categories/live", s.lan);
+    s.state.access.set("482913", "");
+    assert_eq!(client.get(&menu).send().await.unwrap().status(), 403);
+    assert!(client.get(format!("{}/482913", s.lan)).send().await.unwrap().status().is_success());
+    assert!(client.get(&menu).send().await.unwrap().status().is_success());
+    // A new code starts over.
+    s.state.access.set("111111", "");
+    assert_eq!(client.get(&menu).send().await.unwrap().status(), 403);
 }
 
 #[tokio::test]
@@ -116,6 +133,58 @@ async fn playlists_keep_user_agent_keys_and_quality_choices() {
     let master = client.get(format!("{}/proxy?target={}/master.m3u8", s.local, s.upstream));
     let master = master.send().await.unwrap().text().await.unwrap();
     assert!(master.contains("low.m3u8") && master.contains("high.m3u8"), "{master}");
+}
+
+/// A provider that sends endless video and counts how many connections are being used.
+async fn endless_provider() -> (String, Arc<AtomicUsize>) {
+    struct InUse(Arc<AtomicUsize>);
+    impl Drop for InUse {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    let app = Router::new().route(
+        "/movie/:id",
+        get(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let chunks = futures_util::stream::unfold(InUse(counter), |guard| async move {
+                    let chunk = Ok::<_, std::io::Error>(bytes::Bytes::from(vec![0u8; 64 * 1024]));
+                    Some((chunk, guard))
+                });
+                axum::body::Body::from_stream(chunks)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}"), count)
+}
+
+#[tokio::test]
+async fn changing_video_frees_the_providers_connection() {
+    let (provider, in_use) = endless_provider().await;
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let export = format!(
+        "I\tmovie\tc1\t0\t0\tFilmes\tUm\t\t{provider}/movie/1.mp4\t\n\
+         I\tmovie\tc2\t0\t0\tFilmes\tDois\t\t{provider}/movie/2.mp4\t\n"
+    );
+    state.set_library(TvLibrary::from_reader(export.as_bytes()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    let client = reqwest::Client::new();
+    // Both answers are kept without being read, like a TV that went away without saying so.
+    let first = client.get(format!("http://{address}/stream/c1")).send().await.unwrap();
+    assert!(first.status().is_success());
+    assert_eq!(in_use.load(Ordering::SeqCst), 1);
+    let second = client.get(format!("http://{address}/stream/c2")).send().await.unwrap();
+    assert!(second.status().is_success());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(in_use.load(Ordering::SeqCst), 1);
+    drop((first, second));
 }
 
 #[tokio::test]
@@ -170,4 +239,214 @@ async fn dlna_browses_and_joins_segments() {
     assert_eq!(other.status(), 403);
     let api = client.get(format!("{}/api/tv/home", s.lan)).send().await.unwrap();
     assert_eq!(api.status(), 403, "the DLNA address does not open the rest");
+}
+
+/// A TV's own player: remembers what it was asked and reports `reported` as its state.
+async fn tv_with_player(reported: &'static str) -> (reqwest::Url, Arc<Mutex<Vec<String>>>) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let log = calls.clone();
+    let app = Router::new().route("/control", post(move |body: String| async move {
+        log.lock().unwrap().push(body);
+        format!("<r><CurrentTransportState>{reported}</CurrentTransportState></r>")
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}/control").parse().unwrap(), calls)
+}
+
+#[tokio::test]
+async fn the_tvs_own_player_resumes_where_the_browser_stopped() {
+    let (transport, calls) = tv_with_player("PLAYING").await;
+    let client = reqwest::Client::new();
+    let video = "http://phone/dlna/tok/s/c1";
+    assert!(tv_player::start(&client, &transport, video, "<a>&</a>", 3_725_000).await);
+    let calls = calls.lock().unwrap().join("\n");
+    assert!(calls.contains("<CurrentURI>http://phone/dlna/tok/s/c1</CurrentURI>"), "{calls}");
+    assert!(calls.contains("&lt;a&gt;&amp;&lt;/a&gt;"), "{calls}");
+    assert!(calls.contains("<Target>01:02:05</Target>"), "{calls}");
+}
+
+#[tokio::test]
+async fn a_video_the_tvs_player_refuses_is_reported() {
+    let (transport, _) = tv_with_player("STOPPED").await;
+    let client = reqwest::Client::new();
+    assert!(!tv_player::start(&client, &transport, "http://phone/v", "", 0).await);
+}
+
+#[tokio::test]
+async fn a_provider_that_is_busy_for_a_moment_is_asked_again() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let app = Router::new().route("/movie/1.mp4", get(move || async move {
+        match count.fetch_add(1, Ordering::SeqCst) {
+            0 => axum::http::StatusCode::FORBIDDEN.into_response(),
+            _ => "video".into_response(),
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let export = format!("I\tmovie\tc1\t0\t0\tFilmes\tUm\t\thttp://{provider}/movie/1.mp4\t\n");
+    state.set_library(TvLibrary::from_reader(export.as_bytes()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    let video = reqwest::get(format!("http://{address}/stream/c1")).await.unwrap();
+    assert_eq!(video.text().await.unwrap(), "video");
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_dropped_video_goes_on_from_the_same_byte() {
+    let video: Arc<Vec<u8>> = Arc::new((0..300_000u32).map(|i| (i % 251) as u8).collect());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = listener.local_addr().unwrap();
+    let file = video.clone();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let size = socket.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..size]).to_lowercase();
+            let first = request
+                .split("range: bytes=")
+                .nth(1)
+                .and_then(|r| r.split('-').next())
+                .map_or(0, |n| n.parse::<usize>().unwrap());
+            count.fetch_add(1, Ordering::SeqCst);
+            let (last, total) = (file.len() - 1, file.len());
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nContent-Range: bytes {first}-{last}/{total}\r\nConnection: close\r\n\r\n",
+                total - first
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            // Drops the connection long before the promised end.
+            let end = (first + 100_000).min(total);
+            socket.write_all(&file[first..end]).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let export = format!("I\tmovie\tc1\t0\t0\tFilmes\tUm\t\thttp://{provider}/movie/1.mp4\t\n");
+    state.set_library(TvLibrary::from_reader(export.as_bytes()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    let reply = reqwest::Client::new()
+        .get(format!("http://{address}/stream/c1"))
+        .header(header::RANGE, "bytes=0-")
+        .send()
+        .await
+        .unwrap();
+    assert!(reply.bytes().await.unwrap() == video.as_slice(), "every byte once and in order");
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_video_that_takes_long_to_start_is_not_asked_for_again() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let app = Router::new().route("/movie/1.mp4", get(move || async move {
+        count.fetch_add(1, Ordering::SeqCst);
+        // Answers at once, but the video itself comes later than a stall in the middle may take.
+        let video = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"video"))
+        });
+        let headers = [(header::ACCEPT_RANGES, "bytes"), (header::CONTENT_LENGTH, "5")];
+        (headers, axum::body::Body::from_stream(video))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let export = format!("I\tmovie\tc1\t0\t0\tFilmes\tUm\t\thttp://{provider}/movie/1.mp4\t\n");
+    state.set_library(TvLibrary::from_reader(export.as_bytes()));
+    let (address, _) = start_server("127.0.0.1:0", state.clone()).await.unwrap();
+    let video = reqwest::get(format!("http://{address}/stream/c1")).await.unwrap();
+    assert_eq!(video.text().await.unwrap(), "video");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert!(state.relays.was_reached("c1"));
+}
+
+#[tokio::test]
+async fn the_page_can_tell_a_provider_that_is_down() {
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let app = Router::new().route("/movie/2.mp4", get(|| async {
+        (axum::http::StatusCode::SERVICE_UNAVAILABLE, "error page")
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // Nothing listens on the port of the first one.
+    let export = format!(
+        "I\tmovie\tc1\t0\t0\tFilmes\tUm\t\thttp://127.0.0.1:1/movie/1.mp4\t\n\
+         I\tmovie\tc2\t0\t0\tFilmes\tDois\t\thttp://{provider}/movie/2.mp4\t\n"
+    );
+    state.set_library(TvLibrary::from_reader(export.as_bytes()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    for (id, status) in [("c1", 502), ("c2", 503)] {
+        let video = reqwest::get(format!("http://{address}/stream/{id}")).await.unwrap();
+        assert_eq!(video.status(), status);
+        let reached = reqwest::get(format!("http://{address}/api/tv/reached/{id}")).await.unwrap();
+        assert!(reached.text().await.unwrap().contains("false"));
+    }
+}
+
+#[tokio::test]
+async fn the_home_lists_every_category_and_items_come_in_pages() {
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let mut export = String::from("I\tmovie\tx\t0\t0\t\tSem categoria\t\thttp://s/x.mp4\t\n");
+    for i in 0..500 {
+        export += &format!("I\tmovie\tc{i}\t0\t0\tDrama\tFilme {i}\t\thttp://s/{i}.mp4\t\n");
+    }
+    state.set_library(TvLibrary::from_reader(export.as_bytes()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    let json = |path: &str| {
+        let url = format!("http://{address}{path}");
+        async move { reqwest::get(url).await.unwrap().json::<serde_json::Value>().await.unwrap() }
+    };
+    let home = json("/api/tv/home").await;
+    assert_eq!(home["categories"]["movie"][1]["count"], 500);
+    let page = json("/api/tv/items?kind=movie&cat=Drama&offset=480&limit=30").await;
+    assert_eq!((page["total"].as_u64(), page["items"].as_array().unwrap().len()), (Some(500), 20));
+    // An empty category is one of its own, not "everything".
+    assert_eq!(json("/api/tv/items?kind=movie&cat=").await["total"], 1);
+}
+
+#[tokio::test]
+async fn jumping_ahead_uses_what_the_phone_already_read() {
+    let video: Arc<Vec<u8>> = Arc::new((0..9_000_000u32).map(|i| (i % 251) as u8).collect());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (count, file) = (asked.clone(), video.clone());
+    let app = Router::new().route("/movie/1.mp4", get(move || async move {
+        count.fetch_add(1, Ordering::SeqCst);
+        ([(header::ACCEPT_RANGES, "bytes")], file.to_vec())
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = Arc::new(AppState::new(ParsedCatalog::default()));
+    let export = format!("I\tmovie\tc1\t0\t0\tFilmes\tUm\t\thttp://{provider}/movie/1.mp4\t\n");
+    state.set_library(TvLibrary::from_reader(export.as_bytes()));
+    let (address, _) = start_server("127.0.0.1:0", state).await.unwrap();
+    let client = reqwest::Client::new();
+    let mut first = client.get(format!("http://{address}/stream/c1")).send().await.unwrap();
+    first.chunk().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(first);
+    // Ahead, and then back to a little before: both are still on the phone.
+    for start in [7_000_000usize, 6_000_000] {
+        let reply = client
+            .get(format!("http://{address}/stream/c1"))
+            .header(header::RANGE, format!("bytes={start}-"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), 206);
+        assert_eq!(reply.headers()[header::CONTENT_RANGE], format!("bytes {start}-8999999/9000000"));
+        assert!(reply.bytes().await.unwrap() == video[start..], "the right bytes from {start}");
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 }

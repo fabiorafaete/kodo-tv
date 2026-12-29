@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import com.m3u.data.database.dao.ChannelDao
 import com.m3u.data.database.dao.PlaylistDao
 import com.m3u.data.nativebridge.SmartIptvNative
+import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.service.PlayerManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -80,8 +81,12 @@ class TvModeManager @Inject internal constructor(
         val url = _session.value?.address ?: return TvConnectResult.NO_WIFI
         _session.update { it?.copy(connectedHost = null) }
         return when (device.kind) {
-            TvKind.SAMSUNG -> openOnSamsung(device.host, url)
-            TvKind.LG -> launchers.lg(device.host, url).toResult { loaded(device.host) }
+            TvKind.SAMSUNG -> launchers.samsung(device.host, url) { loaded(device.host, it) }
+                .toResult { loaded(device.host) }
+
+            TvKind.LG -> launchers.lg(device.host, url) { loaded(device.host, it) }
+                .toResult { loaded(device.host) }
+
             TvKind.GOOGLE_TV -> {
                 val result = googleTvRemote.open(device.host, url, askCode)
                 when {
@@ -102,16 +107,6 @@ class TvModeManager @Inject internal constructor(
         }
     }
 
-    /** Newer sets renamed the browser, so the second id is tried when the first one opens nothing. */
-    private suspend fun openOnSamsung(host: String, url: String): TvConnectResult {
-        var result = TvConnectResult.NOT_LOADED
-        for (appId in SAMSUNG_BROWSERS) {
-            result = launchers.samsung(host, url, appId).toResult { loaded(host) }
-            if (result != TvConnectResult.NOT_LOADED) return result
-        }
-        return result
-    }
-
     private suspend fun LaunchOutcome.toResult(loaded: suspend () -> Boolean) = when (this) {
         LaunchOutcome.UNREACHABLE -> TvConnectResult.UNREACHABLE
         LaunchOutcome.DENIED -> TvConnectResult.DENIED
@@ -119,8 +114,8 @@ class TvModeManager @Inject internal constructor(
     }
 
     /** Sending the command proves nothing; the TV asking for the page does. */
-    private suspend fun loaded(host: String): Boolean =
-        withTimeoutOrNull(PAGE_LOAD_TIMEOUT) { _session.first { it?.connectedHost == host } } != null
+    private suspend fun loaded(host: String, timeout: Duration = PAGE_LOAD_TIMEOUT): Boolean =
+        withTimeoutOrNull(timeout) { _session.first { it?.connectedHost == host } } != null
 
     /** Makes the interface available. @return why it could not, or null. */
     suspend fun start(): TvConnectResult? = lifecycle.withLock {
@@ -176,7 +171,12 @@ class TvModeManager @Inject internal constructor(
         fun text(key: String) = event[key]?.jsonPrimitive?.contentOrNull
         val channelId = text("id")?.removePrefix("c")?.toIntOrNull()
         when (text("type")) {
-            "connected" -> _session.update { it?.copy(connectedHost = text("ip")) }
+            "connected" -> {
+                _session.update { it?.copy(connectedHost = text("ip")) }
+                // The TV takes over; many accounts only allow one stream at a time.
+                withContext(Dispatchers.Main) { playerManager.player.value?.stop() }
+            }
+
             "favorite" -> channelDao.favouriteOrUnfavourite(
                 id = channelId ?: return,
                 target = event["value"]?.jsonPrimitive?.booleanOrNull ?: return,
@@ -188,6 +188,21 @@ class TvModeManager @Inject internal constructor(
                 val url = channelId?.let { channelDao.get(it)?.url } ?: text("url") ?: return
                 val position = event["position_ms"]?.jsonPrimitive?.longOrNull ?: return
                 playerManager.setCwPosition(url, position.takeIf { it > 0L } ?: -1L)
+                val series = text("series")?.removePrefix("c")?.toIntOrNull()
+                    ?.let { channelDao.get(it) }
+                    ?: return
+                val next = event["episode"] as? JsonObject
+                playerManager.setCurrentEpisode(
+                    series = series,
+                    episode = next?.let {
+                        XtreamEpisodeInfo(
+                            containerExtension = it["extension"]?.jsonPrimitive?.contentOrNull,
+                            episodeNum = it["number"]?.jsonPrimitive?.contentOrNull,
+                            id = it["id"]?.jsonPrimitive?.contentOrNull,
+                            title = it["title"]?.jsonPrimitive?.contentOrNull,
+                        )
+                    },
+                )
             }
         }
     }
@@ -207,9 +222,8 @@ class TvModeManager @Inject internal constructor(
     }
 
     private companion object {
-        val SAMSUNG_BROWSERS = listOf("org.tizen.browser", "3202010022079")
         val PAGE_LOAD_TIMEOUT: Duration = 15.seconds
-        val IDLE_LIMIT: Duration = 20.minutes
+        val IDLE_LIMIT: Duration = 10.minutes
         const val EVENT_WAIT_MILLIS = 15_000
     }
 }

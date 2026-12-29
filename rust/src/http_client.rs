@@ -10,7 +10,8 @@ pub fn build_http_client() -> Client {
         .tcp_keepalive(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
-        .user_agent("KodoTV-Rust/1.0")
+        // The same name the phone's own player uses, so providers treat both alike.
+        .user_agent("KodoTV/1.0")
         .build()
         .expect("failed to build reqwest client")
 }

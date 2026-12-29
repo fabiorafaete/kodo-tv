@@ -6,11 +6,18 @@ import androidx.core.content.edit
 import com.m3u.data.Certs
 import com.m3u.data.SSLs
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -23,9 +30,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocketListener
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.Base64 as Base64Encoder
 import javax.inject.Inject
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal enum class LaunchOutcome { SENT, DENIED, UNREACHABLE }
@@ -53,60 +65,140 @@ internal class TvLaunchers @Inject constructor(
         .sslSocketFactory(SSLs.TLSTrustAll.socketFactory, Certs.TrustAll)
         .hostnameVerifier { _, _ -> true }
         .build()
+    private val http = OkHttpClient.Builder().callTimeout(6, TimeUnit.SECONDS).build()
 
-    suspend fun samsung(host: String, url: String, appId: String): LaunchOutcome {
+    /**
+     * Sets differ in what they accept, so each way is only tried when [loaded] says the previous
+     * one did not bring the interface up:
+     * 1. the command that carries the address, for sets up to around 2020;
+     * 2. opening the browser and typing the address into it, for the ones that ignore the first.
+     */
+    suspend fun samsung(
+        host: String,
+        url: String,
+        loaded: suspend (Duration) -> Boolean,
+    ): LaunchOutcome {
         val name = Base64.encodeToString(CLIENT_NAME.toByteArray(), Base64.NO_WRAP)
         val token = keys[host]?.let { "&token=$it" }.orEmpty()
         val channel = "wss://$host:8002/api/v2/channels/samsung.remote.control?name=$name$token"
         return talk(channel) { socket, incoming ->
-            for (message in incoming) {
-                when (message.text("event")) {
-                    "ms.channel.connect" -> {
-                        message["data"]?.jsonObject?.text("token")?.let { keys[host] = it }
-                        socket.send(samsungLaunch(appId, url))
-                        return@talk LaunchOutcome.SENT
-                    }
-
-                    "ms.channel.unauthorized", "ms.channel.timeOut" -> {
-                        keys[host] = null
-                        return@talk LaunchOutcome.DENIED
-                    }
+            when (val allowed = withTimeoutOrNull(PERMISSION_TIMEOUT) { allowed(host, incoming) }) {
+                LaunchOutcome.SENT -> Unit
+                else -> return@talk allowed ?: LaunchOutcome.DENIED
+            }
+            val installed = SAMSUNG_BROWSERS.filter { samsungApp(host, it, "GET") }
+            // Sets with the renamed browser ignore the address, so they go straight to typing it.
+            // The older one is tried even when missing here, as some sets do not list it.
+            if (RENAMED_BROWSER !in installed) {
+                socket.send(samsungLaunch(BUILT_IN_BROWSER, url))
+                if (loaded(LAUNCH_TIMEOUT)) return@talk LaunchOutcome.SENT
+            }
+            for (appId in installed) {
+                repeat(TYPING_ATTEMPTS) {
+                    typeOnSamsung(host, appId, url, socket, incoming)
+                    if (loaded(LAUNCH_TIMEOUT)) return@talk LaunchOutcome.SENT
                 }
             }
-            LaunchOutcome.DENIED
+            LaunchOutcome.SENT
         }
     }
 
-    suspend fun lg(host: String, url: String): LaunchOutcome {
-        val secure = lg("wss://$host:3001", host, url)
+    private suspend fun allowed(host: String, incoming: ReceiveChannel<JsonObject>): LaunchOutcome {
+        for (message in incoming) {
+            when (message.text("event")) {
+                "ms.channel.connect" -> {
+                    message["data"]?.jsonObject?.text("token")?.let { keys[host] = it }
+                    return LaunchOutcome.SENT
+                }
+
+                "ms.channel.unauthorized", "ms.channel.timeOut" -> {
+                    keys[host] = null
+                    return LaunchOutcome.DENIED
+                }
+            }
+        }
+        return LaunchOutcome.DENIED
+    }
+
+    /** Points at the address bar like the remote's pointer does, then fills it in. */
+    private suspend fun typeOnSamsung(
+        host: String,
+        appId: String,
+        url: String,
+        socket: WebSocket,
+        incoming: ReceiveChannel<JsonObject>,
+    ) {
+        // Always from its start page, where the address bar is in a known place.
+        samsungApp(host, appId, "DELETE")
+        delay(1.5.seconds)
+        if (!samsungApp(host, appId, "POST")) return
+        delay(BROWSER_START)
+        while (incoming.tryReceive().isSuccess) Unit
+        suspend fun move(x: Int, y: Int) {
+            socket.send(samsungPointerMove(x, y))
+            delay(120.milliseconds)
+        }
+        repeat(12) { move(-300, -300) }
+        repeat(8) { move(60, 0) }
+        repeat(POINTER_ROWS) {
+            move(0, 30)
+            socket.send(samsungPointerClick())
+            val focused = withTimeoutOrNull(1.seconds) {
+                incoming.receiveAsFlow().first { it.text("event") == "ms.remote.imeStart" }
+            } != null
+            if (focused) {
+                delay(500.milliseconds)
+                socket.send(samsungText(url))
+                delay(1.5.seconds)
+                socket.send(samsungTextEnd())
+                return
+            }
+        }
+    }
+
+    private suspend fun samsungApp(host: String, appId: String, method: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("http://$host:8001/api/v2/applications/$appId")
+                .method(method, if (method == "POST") ByteArray(0).toRequestBody() else null)
+                .build()
+            try {
+                http.newCall(request).execute().use { it.isSuccessful }
+            } catch (_: IOException) {
+                false
+            }
+        }
+
+    suspend fun lg(host: String, url: String, loaded: suspend (Duration) -> Boolean): LaunchOutcome {
+        val secure = lg("wss://$host:3001", host, url, loaded)
         // Sets before 2018 only have the plain port.
-        return if (secure == LaunchOutcome.UNREACHABLE) lg("ws://$host:3000", host, url) else secure
+        return if (secure == LaunchOutcome.UNREACHABLE) {
+            lg("ws://$host:3000", host, url, loaded)
+        } else {
+            secure
+        }
     }
 
-    private suspend fun lg(endpoint: String, host: String, url: String): LaunchOutcome =
-        talk(endpoint) { socket, incoming ->
-            socket.send(lgRegister(keys[host]))
-            for (message in incoming) {
-                when (message.text("type")) {
-                    "registered" -> {
-                        message["payload"]?.jsonObject?.text("client-key")?.let { keys[host] = it }
-                        socket.send(lgOpen(url))
-                    }
-
-                    "response" -> if (message.text("id") == LG_OPEN_ID) {
-                        return@talk LaunchOutcome.SENT
-                    }
-
-                    "error" -> {
-                        keys[host] = null
-                        return@talk LaunchOutcome.DENIED
-                    }
-                }
-            }
-            LaunchOutcome.DENIED
+    private suspend fun lg(
+        endpoint: String,
+        host: String,
+        url: String,
+        loaded: suspend (Duration) -> Boolean,
+    ): LaunchOutcome = talk(endpoint) { socket, incoming ->
+        socket.send(lgRegister(keys[host]))
+        val allowed = withTimeoutOrNull(PERMISSION_TIMEOUT) {
+            incoming.receiveAsFlow().firstOrNull { it.text("type") in setOf("registered", "error") }
         }
+        if (allowed?.text("type") != "registered") {
+            keys[host] = null
+            return@talk LaunchOutcome.DENIED
+        }
+        allowed["payload"]?.jsonObject?.text("client-key")?.let { keys[host] = it }
+        socket.send(lgOpen(url))
+        if (!loaded(LAUNCH_TIMEOUT)) socket.send(lgBrowser(url))
+        LaunchOutcome.SENT
+    }
 
-    /** Leaves the person enough time to find the remote and accept the request on the TV. */
     private suspend fun talk(
         endpoint: String,
         conversation: suspend (WebSocket, ReceiveChannel<JsonObject>) -> LaunchOutcome,
@@ -138,8 +230,7 @@ internal class TvLaunchers @Inject constructor(
             if (withTimeoutOrNull(8.seconds) { opened.receive() } != true) {
                 LaunchOutcome.UNREACHABLE
             } else {
-                withTimeoutOrNull(45.seconds) { conversation(socket, incoming) }
-                    ?: LaunchOutcome.DENIED
+                conversation(socket, incoming)
             }
         } finally {
             // Closing right away would drop the command still in the queue.
@@ -149,6 +240,17 @@ internal class TvLaunchers @Inject constructor(
 
     private companion object {
         const val CLIENT_NAME = "Kodo TV"
+
+        const val BUILT_IN_BROWSER = "org.tizen.browser"
+        const val RENAMED_BROWSER = "3202010022079"
+        val SAMSUNG_BROWSERS = listOf(BUILT_IN_BROWSER, RENAMED_BROWSER)
+        const val TYPING_ATTEMPTS = 2
+        const val POINTER_ROWS = 11
+        val BROWSER_START = 6.seconds
+        val LAUNCH_TIMEOUT = 7.seconds
+
+        /** Enough to find the remote and accept the request on the TV. */
+        val PERMISSION_TIMEOUT = 45.seconds
     }
 }
 
@@ -169,6 +271,35 @@ internal fun samsungLaunch(appId: String, url: String): String = buildJsonObject
         }
     }
 }.toString()
+
+private fun samsungRemote(params: JsonObjectBuilder.() -> Unit): String = buildJsonObject {
+    put("method", "ms.remote.control")
+    putJsonObject("params", params)
+}.toString()
+
+internal fun samsungPointerMove(x: Int, y: Int): String = samsungRemote {
+    put("Cmd", "Move")
+    put("TypeOfRemote", "ProcessMouseDevice")
+    putJsonObject("Position") {
+        put("x", x)
+        put("y", y)
+        put("Time", System.currentTimeMillis().toString())
+    }
+}
+
+internal fun samsungPointerClick(): String = samsungRemote {
+    put("Cmd", "LeftClick")
+    put("TypeOfRemote", "ProcessMouseDevice")
+}
+
+internal fun samsungText(text: String): String = samsungRemote {
+    put("Cmd", Base64Encoder.getEncoder().encodeToString(text.toByteArray()))
+    put("DataOfCmd", "base64")
+    put("TypeOfRemote", "SendInputString")
+}
+
+/** Closes the TV's keyboard, which also takes the browser to what was typed. */
+internal fun samsungTextEnd(): String = samsungRemote { put("TypeOfRemote", "SendInputEnd") }
 
 internal fun lgRegister(clientKey: String?): String = buildJsonObject {
     put("type", "register")
@@ -193,4 +324,15 @@ internal fun lgOpen(url: String): String = buildJsonObject {
     put("id", LG_OPEN_ID)
     put("uri", "ssap://system.launcher/open")
     putJsonObject("payload") { put("target", url) }
+}.toString()
+
+/** For sets that open nothing with the plain request. */
+internal fun lgBrowser(url: String): String = buildJsonObject {
+    put("type", "request")
+    put("id", "browser")
+    put("uri", "ssap://system.launcher/launch")
+    putJsonObject("payload") {
+        put("id", "com.webos.app.browser")
+        putJsonObject("params") { put("target", url) }
+    }
 }.toString()

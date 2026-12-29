@@ -1,11 +1,11 @@
 use std::collections::{HashSet, VecDeque};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Path, Query, State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, Path, Query, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -13,12 +13,13 @@ use axum::{Json, Router};
 use futures_util::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
 use tower_http::cors::CorsLayer;
 
 use crate::continue_watching::ContinueWatchingStore;
 use crate::dlna;
+use crate::relay::{self, Relays, Source};
 use crate::http_client::{build_http_client, fetch_playlist, fetch_text_with_retry};
 use crate::models::{
     Channel, ContentKind, ContinueWatchingEntry, ParsedCatalog, TvCapabilities, TvSyncEvent,
@@ -26,12 +27,20 @@ use crate::models::{
 use crate::parser::{parse_hls_master_variants, rewrite_hls_playlist};
 use crate::quality::select_best_variant;
 use crate::tv_access::{guard, TvAccess};
-use crate::tv_library::{parse_episodes, series_info_url, CategoryCount, Filter, Kind, TvItem, TvLibrary};
+use crate::tv_player;
+use crate::tv_library::{parse_episodes, series_info_url, series_of, CategoryCount, Filter, Kind, TvItem, TvLibrary};
 
 const TV_UI_HTML: &str = include_str!("tv_ui.html");
 const HLS_JS: &str = include_str!("web/hls.min.js");
 const MPEGTS_JS: &str = include_str!("web/mpegts.min.js");
 const MAX_PENDING_EVENTS: usize = 256;
+/// The first tries come quickly, as the previous video usually stops counting right away.
+const OPEN_RETRIES: [Duration; 4] = [
+    Duration::from_millis(300),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 
 pub struct AppState {
     pub catalog: RwLock<ParsedCatalog>,
@@ -42,6 +51,7 @@ pub struct AppState {
     pub http_client: Client,
     pub library: RwLock<TvLibrary>,
     pub access: TvAccess,
+    pub relays: Relays,
     events: Mutex<VecDeque<String>>,
     events_ready: Condvar,
     discovery: Mutex<Option<JoinHandle<()>>>,
@@ -59,6 +69,7 @@ impl AppState {
             http_client: build_http_client(),
             library: RwLock::new(TvLibrary::default()),
             access: TvAccess::default(),
+            relays: Relays::default(),
             events: Mutex::new(VecDeque::new()),
             events_ready: Condvar::new(),
             discovery: Mutex::new(None),
@@ -125,14 +136,7 @@ impl AppState {
         let mut library = self.library.write().expect("library lock");
         let episodes = parse_episodes(&json, &series)
             .into_iter()
-            .map(|mut episode| {
-                if let Some(known) = library.get(&episode.id) {
-                    episode.position_ms = known.position_ms;
-                    episode.duration_ms = episode.duration_ms.max(known.duration_ms);
-                }
-                library.insert(episode.clone());
-                episode
-            })
+            .map(|episode| library.adopt_episode(episode))
             .collect();
         Ok(episodes)
     }
@@ -146,6 +150,16 @@ struct HomeResponse {
     series: usize,
     continue_watching: Vec<TvItem>,
     favorites: Vec<TvItem>,
+    favorites_total: usize,
+    /// Categories by kind; the TV asks for their items as they come into view.
+    categories: HomeCategories,
+}
+
+#[derive(Serialize)]
+struct HomeCategories {
+    movie: Vec<CategoryCount>,
+    series: Vec<CategoryCount>,
+    live: Vec<CategoryCount>,
 }
 
 #[derive(Serialize)]
@@ -173,13 +187,20 @@ struct ProgressRequest {
 async fn tv_home(State(state): State<Arc<AppState>>) -> Json<HomeResponse> {
     let library = state.library.read().expect("library lock");
     let favorites = Filter { favorites: true, ..Default::default() };
+    let (favorites_total, favorites) = library.select(&favorites, 0, 30);
     Json(HomeResponse {
         accent: library.accent.clone(),
         live: library.count(Kind::Live),
         movies: library.count(Kind::Movie),
         series: library.count(Kind::Series),
         continue_watching: library.continue_watching(),
-        favorites: library.select(&favorites, 0, 30).1,
+        favorites,
+        favorites_total,
+        categories: HomeCategories {
+            movie: library.categories(Kind::Movie),
+            series: library.categories(Kind::Series),
+            live: library.categories(Kind::Live),
+        },
     })
 }
 
@@ -197,7 +218,7 @@ async fn tv_items(
 ) -> Json<ItemsResponse> {
     let filter = Filter {
         kind: query.kind.as_deref().and_then(Kind::parse),
-        category: query.cat.as_deref().filter(|c| !c.is_empty()),
+        category: query.cat.as_deref(),
         query: query.q.as_deref(),
         favorites: query.fav == Some(1),
     };
@@ -225,6 +246,14 @@ async fn tv_zap(
     library.by_number(number).cloned().map(Json).ok_or(StatusCode::NOT_FOUND)
 }
 
+/// Whether the provider delivered the video, so the page can tell why it did not play.
+async fn tv_reached(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "reached": state.relays.was_reached(&id) }))
+}
+
 async fn tv_favorite(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -243,6 +272,8 @@ async fn tv_favorite(
 }
 
 async fn tv_played(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> StatusCode {
+    // The app knows series, not their episodes.
+    let id = series_of(&id).unwrap_or(&id);
     state.emit(serde_json::json!({ "type": "played", "id": id }));
     StatusCode::NO_CONTENT
 }
@@ -252,17 +283,30 @@ async fn tv_progress(
     Path(id): Path<String>,
     Json(progress): Json<ProgressRequest>,
 ) -> StatusCode {
-    let (url, position_ms) = {
+    let event = {
         let mut library = state.library.write().expect("library lock");
         if !library.update_progress(&id, progress.position_ms, progress.duration_ms) {
             return StatusCode::NOT_FOUND;
         }
         let item = library.get(&id).expect("just updated");
-        (item.url.clone(), item.position_ms)
+        let mut event = serde_json::json!({
+            "type": "progress", "id": id, "url": item.url, "position_ms": item.position_ms
+        });
+        if let Some(series) = series_of(&id).and_then(|s| library.get(s)) {
+            let current = series.current_episode.as_ref().and_then(|e| library.get(e));
+            event["series"] = series.id.clone().into();
+            event["episode"] = current.map_or(serde_json::Value::Null, |e| {
+                serde_json::json!({
+                    "id": e.id.split_once('e').map(|(_, id)| id),
+                    "extension": e.url.rsplit_once('.').map(|(_, extension)| extension),
+                    "number": e.number.map(|n| n.to_string()),
+                    "title": e.name,
+                })
+            });
+        }
+        event
     };
-    state.emit(serde_json::json!({
-        "type": "progress", "id": id, "url": url, "position_ms": position_ms
-    }));
+    state.emit(event);
     StatusCode::NO_CONTENT
 }
 
@@ -304,13 +348,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/web/hls-1.7.5.js", get(|| script(HLS_JS)))
         .route("/web/mpegts-1.8.2.js", get(|| script(MPEGTS_JS)))
         .route("/api/tv/home", get(tv_home))
+        .route("/api/tv/ping", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/tv/categories/:kind", get(tv_categories))
         .route("/api/tv/items", get(tv_items))
         .route("/api/tv/episodes/:id", get(tv_episodes))
         .route("/api/tv/zap/:number", get(tv_zap))
+        .route("/api/tv/reached/:id", get(tv_reached))
         .route("/api/tv/favorite/:id", post(tv_favorite))
         .route("/api/tv/played/:id", post(tv_played))
         .route("/api/tv/progress/:id", post(tv_progress))
+        .route("/api/tv/player/:id", post(tv_player::play))
         .route("/api/state", get(get_state))
         .route("/api/continue", get(get_continue))
         .route("/api/progress", post(post_progress))
@@ -461,10 +508,12 @@ async fn stream_media(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(query): Query<StreamQuery>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
     let item = state.find_item(&id);
     let user_agent = item.as_ref().and_then(|i| i.user_agent.clone());
+    let whole_file = query.target.is_none();
     let target_url = if let Some(t) = query.target {
         t
     } else if let Some(item) = item {
@@ -476,7 +525,35 @@ async fn stream_media(
         }
     };
     let proxy_prefix = format!("/stream/{id}");
-    proxy_target_url(state, &target_url, &proxy_prefix, user_agent.as_deref(), &headers).await
+    let user_agent = user_agent.as_deref();
+    if target_url.contains(".m3u8") {
+        if whole_file {
+            // Frees the provider's connection held by whatever was playing before.
+            drop(state.relays.begin(peer.ip(), &id, false));
+        }
+        let shared = state.clone();
+        let response =
+            proxy_target_url(state, &target_url, &proxy_prefix, user_agent, &headers).await;
+        if whole_file {
+            shared.relays.note(&id, response.status().is_success());
+        }
+        return response;
+    }
+    if whole_file {
+        if let Some(response) = relay::resume(&state, peer.ip(), &id, &headers).await {
+            return response;
+        }
+    }
+    let opened =
+        open_relay(&state, peer.ip(), &id, whole_file, &target_url, user_agent, &headers).await;
+    let (upstream, cancelled) = match opened {
+        Ok(opened) => opened,
+        Err(status) => return status.into_response(),
+    };
+    if is_playlist(&upstream) {
+        return playlist_response(upstream, &proxy_prefix).await;
+    }
+    relay_response(state, upstream, cancelled, peer.ip(), &id, &target_url, user_agent)
 }
 
 async fn proxy_target_url(
@@ -489,15 +566,19 @@ async fn proxy_target_url(
     if !target_url.contains(".m3u8") {
         return pipe_or_playlist(&state, target_url, proxy_prefix, user_agent, headers).await;
     }
-    let Ok((final_url, playlist)) =
+    let is_tv = proxy_prefix != "/proxy";
+    let fetched = if is_tv {
+        fetch_playlist_patiently(&state, target_url, user_agent).await
+    } else {
         fetch_playlist(&state.http_client, target_url, user_agent, 3).await
-    else {
+    };
+    let Ok((final_url, playlist)) = fetched else {
         return (StatusCode::BAD_GATEWAY, "Upstream playlist unavailable").into_response();
     };
 
     // The phone's player picks quality, audio and subtitles by itself, so it gets the whole master.
     // For the TV a single compatible variant is chosen, unless audio comes as separate tracks.
-    let choose_for_tv = proxy_prefix != "/proxy"
+    let choose_for_tv = is_tv
         && playlist.contains("#EXT-X-STREAM-INF:")
         && !playlist.contains("TYPE=AUDIO");
     if choose_for_tv {
@@ -513,6 +594,44 @@ async fn proxy_target_url(
         }
     }
     serve_hls_playlist(&playlist, &final_url, proxy_prefix)
+}
+
+/// The playlist version of [`open_patiently`].
+async fn fetch_playlist_patiently(
+    state: &AppState,
+    url: &str,
+    user_agent: Option<&str>,
+) -> Result<(String, String), String> {
+    for wait in OPEN_RETRIES {
+        let fetched = fetch_playlist(&state.http_client, url, user_agent, 1).await;
+        if !fetched.as_ref().is_err_and(|e| !e.starts_with("HTTP 404")) {
+            return fetched;
+        }
+        tokio::time::sleep(wait).await;
+    }
+    fetch_playlist(&state.http_client, url, user_agent, 1).await
+}
+
+/// Seeks go straight to where the file was found last time, falling back to its own address.
+async fn open_remembering(
+    state: &AppState,
+    target_url: &str,
+    user_agent: Option<&str>,
+    headers: &HeaderMap,
+) -> Option<reqwest::Response> {
+    let seeks = headers.contains_key(header::RANGE);
+    if let Some(known) = state.relays.known_address(target_url).filter(|_| seeks) {
+        let response = open_upstream(state, &known, user_agent, headers).await;
+        if let Some(response) = response.filter(|r| r.status() == StatusCode::PARTIAL_CONTENT) {
+            return Some(response);
+        }
+        state.relays.forget_address(target_url);
+    }
+    let response = open_upstream(state, target_url, user_agent, headers).await?;
+    if response.status() == StatusCode::PARTIAL_CONTENT && response.url().as_str() != target_url {
+        state.relays.remember_address(target_url, response.url().as_str());
+    }
+    Some(response)
 }
 
 async fn open_upstream(
@@ -531,17 +650,106 @@ async fn open_upstream(
     req.send().await.ok()
 }
 
-/// Passes the upstream body through without buffering it (Range-aware, so VOD can seek).
+/// Passes a video through without buffering it (Range-aware, so VOD can seek).
 pub async fn pipe(
-    state: &AppState,
-    target_url: &str,
-    user_agent: Option<&str>,
+    state: Arc<AppState>,
+    tv: IpAddr,
+    item: &TvItem,
+    whole_file: bool,
     headers: &HeaderMap,
 ) -> Response {
-    match open_upstream(state, target_url, user_agent, headers).await {
-        Some(upstream) => pipe_response(upstream),
-        None => (StatusCode::BAD_GATEWAY, "Upstream stream failed").into_response(),
+    if whole_file {
+        if let Some(response) = relay::resume(&state, tv, &item.id, headers).await {
+            return response;
+        }
     }
+    let agent = item.user_agent.as_deref();
+    match open_relay(&state, tv, &item.id, whole_file, &item.url, agent, headers).await {
+        Ok((upstream, cancelled)) => {
+            relay_response(state, upstream, cancelled, tv, &item.id, &item.url, agent)
+        }
+        Err(status) => status.into_response(),
+    }
+}
+
+/// Opens a video for `tv`, giving up when the TV asks for something else meanwhile.
+async fn open_relay(
+    state: &AppState,
+    tv: IpAddr,
+    id: &str,
+    whole_file: bool,
+    url: &str,
+    user_agent: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<(reqwest::Response, oneshot::Receiver<()>), StatusCode> {
+    let mut cancelled = state.relays.begin(tv, id, whole_file);
+    // A player that reads two parts of a file at once must do with one if the account allows no more.
+    let make_room = || {
+        if whole_file {
+            state.relays.keep_latest(tv);
+        }
+    };
+    let upstream = tokio::select! {
+        _ = &mut cancelled => return Err(StatusCode::CONFLICT),
+        upstream = open_patiently(state, url, user_agent, headers, make_room) => upstream,
+    };
+    let is_delivering = upstream
+        .as_ref()
+        .is_some_and(|u| u.status().is_success() || u.status() == StatusCode::RANGE_NOT_SATISFIABLE);
+    if whole_file {
+        state.relays.note(id, is_delivering);
+    }
+    match upstream {
+        // The provider's error page is not a video.
+        Some(upstream) if !is_delivering => Err(upstream.status()),
+        Some(upstream) => Ok((upstream, cancelled)),
+        None => Err(StatusCode::BAD_GATEWAY),
+    }
+}
+
+fn relay_response(
+    state: Arc<AppState>,
+    upstream: reqwest::Response,
+    cancelled: oneshot::Receiver<()>,
+    tv: IpAddr,
+    id: &str,
+    url: &str,
+    user_agent: Option<&str>,
+) -> Response {
+    let source = Source {
+        tv,
+        item: id.to_string(),
+        url: url.to_string(),
+        user_agent: user_agent.map(str::to_string),
+    };
+    response_head(&upstream)
+        .body(relay::body(state, upstream, cancelled, source))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Providers refuse for a moment while the previous video still counts as open.
+pub(crate) async fn open_patiently(
+    state: &AppState,
+    url: &str,
+    user_agent: Option<&str>,
+    headers: &HeaderMap,
+    on_refusal: impl Fn(),
+) -> Option<reqwest::Response> {
+    for wait in OPEN_RETRIES {
+        let response = open_remembering(state, url, user_agent, headers).await;
+        let status = response.as_ref().map(|r| r.status());
+        let is_final = status.is_some_and(|s| {
+            s.is_success() || s == StatusCode::NOT_FOUND || s == StatusCode::RANGE_NOT_SATISFIABLE
+        });
+        if is_final {
+            return response;
+        }
+        // An answer that is not read would keep that connection busy.
+        drop(response);
+        on_refusal();
+        tokio::time::sleep(wait).await;
+    }
+    open_remembering(state, url, user_agent, headers).await
 }
 
 /// Some servers answer an address without `.m3u8` with a playlist; it needs rewriting too.
@@ -555,15 +763,22 @@ async fn pipe_or_playlist(
     let Some(upstream) = open_upstream(state, target_url, user_agent, headers).await else {
         return (StatusCode::BAD_GATEWAY, "Upstream stream failed").into_response();
     };
-    let is_playlist = upstream.status().is_success()
+    if !is_playlist(&upstream) {
+        return pipe_response(upstream);
+    }
+    playlist_response(upstream, proxy_prefix).await
+}
+
+fn is_playlist(upstream: &reqwest::Response) -> bool {
+    upstream.status().is_success()
         && upstream
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.to_ascii_lowercase().contains("mpegurl"));
-    if !is_playlist {
-        return pipe_response(upstream);
-    }
+            .is_some_and(|v| v.to_ascii_lowercase().contains("mpegurl"))
+}
+
+async fn playlist_response(upstream: reqwest::Response, proxy_prefix: &str) -> Response {
     let final_url = upstream.url().to_string();
     match upstream.text().await {
         Ok(playlist) => serve_hls_playlist(&playlist, &final_url, proxy_prefix),
@@ -571,7 +786,7 @@ async fn pipe_or_playlist(
     }
 }
 
-fn pipe_response(upstream: reqwest::Response) -> Response {
+fn response_head(upstream: &reqwest::Response) -> axum::http::response::Builder {
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut builder = Response::builder()
         .status(status)
@@ -586,6 +801,11 @@ fn pipe_response(upstream: reqwest::Response) -> Response {
             builder = builder.header(h, val);
         }
     }
+    builder
+}
+
+fn pipe_response(upstream: reqwest::Response) -> Response {
+    let builder = response_head(&upstream);
     let byte_stream = upstream
         .bytes_stream()
         .map(|chunk| chunk.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e)));
@@ -643,6 +863,7 @@ pub async fn hls_as_ts(state: Arc<AppState>, url: String, user_agent: Option<Str
                 failures = 0;
                 let mut body = response.bytes_stream();
                 while let Some(Ok(chunk)) = body.next().await {
+                    state.access.touch();
                     if tx.send(Ok(chunk)).await.is_err() {
                         return;
                     }

@@ -30,7 +30,9 @@ class Recommend(
     @Immutable
     data class CwSpec(
         val channel: Channel,
-        val position: Long
+        val position: Long,
+        /** Title of the episode to go on with, for a series. */
+        val episode: String? = null,
     ) : Spec
 
     @Immutable

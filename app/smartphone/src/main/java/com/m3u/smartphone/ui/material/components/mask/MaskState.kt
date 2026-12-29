@@ -6,6 +6,7 @@ import androidx.annotation.IntRange
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -44,9 +45,11 @@ fun MaskState.toggle() {
 private const val SCREEN_READER_LOCK = "screen-reader"
 
 private class MaskStateCoroutineImpl(
-    @IntRange(from = 1) private val minDuration: Long = MaskDefaults.MIN_DURATION_SECOND,
+    @IntRange(from = 1) minDuration: Long = MaskDefaults.MIN_DURATION_SECOND,
     coroutineScope: CoroutineScope
 ) : MaskState, CoroutineScope by coroutineScope {
+    /** Changes with the accessibility settings, which must not lose the state in use. */
+    var minDuration: Long by mutableLongStateOf(minDuration)
     private var currentTime: Long by mutableLongStateOf(systemClock)
     private var lastTime: Long by mutableLongStateOf(0L)
     private var explicitlySleeping by mutableStateOf(true)
@@ -154,12 +157,13 @@ fun rememberMaskState(
         baseDurationSeconds = minDuration,
         recommendedDurationMillis = recommendedDurationMillis,
     )
-    val state = remember(effectiveDuration, coroutineScope) {
+    val state = remember(coroutineScope) {
         MaskStateCoroutineImpl(
             minDuration = effectiveDuration,
             coroutineScope = coroutineScope,
         )
     }
+    SideEffect { state.minDuration = effectiveDuration }
     val context = LocalContext.current
     DisposableEffect(state, context) {
         val sysAm = context.getSystemService(AccessibilityManager::class.java)

@@ -25,6 +25,7 @@ jni = "0.21"
 
 [dev-dependencies]
 tokio-tungstenite = "0.24"
+tokio = { version = "1", features = ["io-util"] }
 
 [profile.release]
 opt-level = "z"

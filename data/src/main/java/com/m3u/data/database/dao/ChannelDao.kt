@@ -262,7 +262,7 @@ interface ChannelDao {
             OR p.url LIKE '%type=series%'
         )
         ORDER BY s.seen DESC
-        LIMIT 12
+        LIMIT 60
         """
     )
     fun observeContinueWatchingVodAndSeries(): Flow<List<Channel>>

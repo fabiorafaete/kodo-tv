@@ -31,6 +31,7 @@ import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.programme.ProgrammeRepository
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.PlayerManager
+import com.m3u.data.tv.mode.TvModeManager
 import com.m3u.data.service.PlayerTrack
 import com.m3u.data.service.currentTracks
 import com.m3u.data.service.tracks
@@ -67,6 +68,7 @@ class ChannelViewModel @Inject constructor(
     private val audioManager: AudioManager,
     private val programmeRepository: ProgrammeRepository,
     private val workManager: WorkManager,
+    private val tvMode: TvModeManager,
 ) : ViewModel() {
 
     /**
@@ -192,6 +194,7 @@ class ChannelViewModel @Inject constructor(
     val searching: StateFlow<Boolean> = dlnaController.searching
 
     private var dlnaSearchJob: Job? = null
+    private var castTo: Device? = null
 
     fun openDlnaDevices() {
         if (channel.value?.url == Channel.URL_DYNAMIC) return
@@ -216,10 +219,14 @@ class ChannelViewModel @Inject constructor(
     fun connectDlnaDevice(device: Device) {
         val channel = channel.value ?: return
         if (channel.url == Channel.URL_DYNAMIC) return
+        // The TV plays it from here on; many accounts only allow one stream at a time.
+        castTo = device
+        playerManager.player.value?.stop()
         dlnaController.play(device, channel)
     }
 
     fun disconnectDlnaDevice(device: Device) {
+        castTo = null
         dlnaController.stop(device)
     }
 
@@ -268,6 +275,12 @@ class ChannelViewModel @Inject constructor(
 
             playerManager.release()
         }
+    }
+
+    /** Coming back to the player must not take the account's stream away from the TV. */
+    fun continueUnlessOnTv() {
+        val isOnTv = castTo != null || tvMode.session.value?.connectedHost != null
+        if (!isOnTv) playerManager.pauseOrContinue(true)
     }
 
     fun pauseOrContinue(isContinued: Boolean) {

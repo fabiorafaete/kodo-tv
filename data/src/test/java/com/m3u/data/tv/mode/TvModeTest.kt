@@ -98,4 +98,14 @@ class TvModeTest {
         val accent = readableAccent(0xFF000040.toInt())
         assertTrue((accent shr 8 and 0xff) > 100)
     }
+
+    @Test
+    fun `types the address the way a Samsung TV reads it`() {
+        assertEquals(
+            """{"method":"ms.remote.control","params":{"Cmd":"aHR0cDovLzEwLjAuMC4zOjg3NjUvNDgyOTEz",""" +
+                """"DataOfCmd":"base64","TypeOfRemote":"SendInputString"}}""",
+            samsungText("http://10.0.0.3:8765/482913"),
+        )
+        assertTrue("SendInputEnd" in samsungTextEnd())
+    }
 }

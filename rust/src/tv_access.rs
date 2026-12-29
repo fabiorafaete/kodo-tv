@@ -1,9 +1,10 @@
 //! Decides which devices may talk to the local server.
 //!
 //! The phone itself (loopback) always can. Other devices only while the person has TV mode on, and
-//! only when they were opened by the app, i.e. they carry the session code.
+//! only after opening the address that carries the session code.
 
-use std::net::SocketAddr;
+use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,6 +23,8 @@ const MAX_WRONG_CODES: u32 = 30;
 #[derive(Default)]
 pub struct TvAccess {
     session: RwLock<Option<(String, String)>>,
+    /// Devices that opened the address with the code. TV browsers do not always return cookies.
+    signed_in: RwLock<HashSet<IpAddr>>,
     wrong_codes: AtomicU32,
     last_seen: AtomicU64,
 }
@@ -37,8 +40,15 @@ impl TvAccess {
     pub fn set(&self, code: &str, dlna_token: &str) {
         *self.session.write().expect("access lock") =
             (!code.is_empty()).then(|| (code.to_string(), dlna_token.to_string()));
+        self.signed_in.write().expect("access lock").clear();
         self.wrong_codes.store(0, Ordering::Relaxed);
         self.last_seen.store(now_secs(), Ordering::Relaxed);
+    }
+
+    /// Opens the DLNA address, the only one the TV's own player can use.
+    pub fn dlna_token(&self) -> Option<String> {
+        let guard = self.session.read().expect("access lock");
+        guard.as_ref().map(|(_, token)| token.clone()).filter(|token| !token.is_empty())
     }
 
     pub fn idle_seconds(&self) -> u64 {
@@ -49,7 +59,7 @@ impl TvAccess {
         self.last_seen.store(now_secs(), Ordering::Relaxed);
     }
 
-    fn check(&self, path: &str, headers: &HeaderMap) -> Decision {
+    fn check(&self, peer: IpAddr, path: &str, headers: &HeaderMap) -> Decision {
         let guard = self.session.read().expect("access lock");
         let Some((code, dlna_token)) = guard.as_ref() else {
             return Decision::Deny;
@@ -77,9 +87,13 @@ impl TvAccess {
             candidate.len() == code.len() && candidate.bytes().all(|b| b.is_ascii_digit());
         if looks_like_code && self.wrong_codes.load(Ordering::Relaxed) < MAX_WRONG_CODES {
             if candidate == code {
+                self.signed_in.write().expect("access lock").insert(peer);
                 return Decision::SignIn(code.clone());
             }
             self.wrong_codes.fetch_add(1, Ordering::Relaxed);
+        }
+        if self.signed_in.read().expect("access lock").contains(&peer) {
+            return Decision::Allow;
         }
         Decision::Deny
     }
@@ -100,7 +114,7 @@ pub async fn guard(
     if peer.ip().is_loopback() {
         return next.run(request).await;
     }
-    match state.access.check(request.uri().path(), request.headers()) {
+    match state.access.check(peer.ip(), request.uri().path(), request.headers()) {
         Decision::Allow => {
             state.access.touch();
             next.run(request).await
