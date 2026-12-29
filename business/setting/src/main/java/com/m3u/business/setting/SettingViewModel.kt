@@ -39,6 +39,7 @@ import com.m3u.data.repository.extension.ExtensionSettingUpdateResult
 import com.m3u.data.repository.extension.ExtensionSettingsConfiguration
 import com.m3u.data.repository.extension.ExtensionSettingsRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
+import com.m3u.data.repository.playlist.PlaylistRefreshReason
 import com.m3u.data.repository.provider.DiscoveredSubscriptionProvider
 import com.m3u.data.repository.provider.ProviderAccountSummary
 import com.m3u.data.repository.provider.ProviderDiscoveryException
@@ -71,6 +72,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
@@ -79,6 +81,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import java.util.UUID
 import javax.inject.Inject
 
@@ -788,6 +791,64 @@ class SettingViewModel @Inject constructor(
             initialValue = null,
             started = SharingStarted.WhileSubscribed(5_000L),
         )
+
+    private val _playlistsUpdateState =
+        MutableStateFlow<PlaylistsUpdateState>(PlaylistsUpdateState.Idle)
+    val playlistsUpdateState: StateFlow<PlaylistsUpdateState> = _playlistsUpdateState
+    private var playlistsUpdateJob: Job? = null
+    private var playlistsUpdateWorkId: UUID? = null
+
+    fun updateAllPlaylists() {
+        if (playlistsUpdateJob?.isActive == true || playlistSubscriptionInProgress.value) return
+        val steps = playlistUpdateSteps(playlists.value?.keys.orEmpty())
+        if (steps.isEmpty()) return
+        playlistsUpdateJob = viewModelScope.launch {
+            runPlaylistUpdates(
+                steps = steps,
+                onState = { _playlistsUpdateState.value = it },
+                update = ::updateAndWait,
+            )
+        }
+    }
+
+    fun cancelPlaylistsUpdate() {
+        // Read first: cancelling the job forgets it.
+        val workId = playlistsUpdateWorkId
+        playlistsUpdateJob?.cancel()
+        workId?.let(workManager::cancelWorkById)
+        _playlistsUpdateState.value = PlaylistsUpdateState.Idle
+    }
+
+    private suspend fun updateAndWait(step: PlaylistUpdateStep): Boolean = try {
+        val url = step.playlist.url
+        val workId = if (step.isGuide) {
+            SubscriptionWorker.epg(workManager, url, ignoreCache = true)
+        } else {
+            playlistRepository.refreshWithWorkId(url, PlaylistRefreshReason.USER)
+        }
+        playlistsUpdateWorkId = workId
+        workId != null && awaitWork(workId) == WorkInfo.State.SUCCEEDED
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Timber.w("Unable to update a playlist: ${error.javaClass.simpleName}")
+        false
+    } finally {
+        playlistsUpdateWorkId = null
+    }
+
+    /** Work shows up a moment after it is queued, and disappears when something replaces it. */
+    private suspend fun awaitWork(workId: UUID): WorkInfo.State? {
+        var wasSeen = false
+        return workManager.getWorkInfoByIdFlow(workId).first { info ->
+            if (info == null) {
+                wasSeen
+            } else {
+                wasSeen = true
+                info.state.isFinished
+            }
+        }?.state
+    }
 
     val playlistSubscriptionInProgress: StateFlow<Boolean> = workManager
         .getWorkInfosFlow(

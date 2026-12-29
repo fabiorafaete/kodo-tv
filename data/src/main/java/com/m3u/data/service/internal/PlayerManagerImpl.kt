@@ -69,6 +69,7 @@ import com.m3u.data.repository.provider.ProviderOperationException
 import com.m3u.data.repository.provider.ProviderPlaybackCloseReason
 import com.m3u.data.repository.provider.ProviderPlaybackSession
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
+import com.m3u.data.service.ERROR_CODE_KEEPS_ENDING
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.PlayerManager
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -193,6 +194,7 @@ class PlayerManagerImpl @Inject constructor(
     override val isPlaying = MutableStateFlow(false)
     override val isReconnecting = MutableStateFlow(false)
     private val liveReconnectPolicy = LiveReconnectPolicy()
+    private val quickEndingPolicy = QuickEndingPolicy()
     private var readyGeneration: Long? = null
     override val tracksGroups = MutableStateFlow<List<Tracks.Group>>(emptyList())
 
@@ -233,6 +235,7 @@ class PlayerManagerImpl @Inject constructor(
         command: MediaCommand,
         applyContinueWatching: Boolean
     ) {
+        quickEndingPolicy.reset()
         val generation = providerSessionState.beginGeneration()
         playbackStateEvent.value = PlaybackStateEvent(
             generation = generation.value,
@@ -364,7 +367,6 @@ class PlayerManagerImpl @Inject constructor(
     ) {
         if (!providerSessionState.isCurrent(generation)) return
         val rtmp: Boolean = Url(url).protocol.name == "rtmp"
-        val tunneling = settings[PreferencesKeys.TUNNELING]
 
         val mimeType = when (val chain = chain) {
             is MimetypeChain.Remembered -> chain.mimeType
@@ -489,7 +491,6 @@ class PlayerManagerImpl @Inject constructor(
             mediaSourceFactory = mediaSourceFactory,
             mediaSource = mediaSource,
             mediaExtractor = mediaExtractor,
-            tunneling = tunneling,
         ) ?: return
         mainCoroutineScope.launch {
             if (!providerSessionState.isCurrent(generation)) return@launch
@@ -502,6 +503,7 @@ class PlayerManagerImpl @Inject constructor(
     }
 
     override suspend fun replay() {
+        quickEndingPolicy.reset()
         val prev = mediaCommand.value
         val generation = providerSessionState.beginGeneration()
         replay(
@@ -652,7 +654,6 @@ class PlayerManagerImpl @Inject constructor(
 
     private fun createPlayer(
         mediaSourceFactory: MediaSource.Factory,
-        tunneling: Boolean,
         listener: Player.Listener,
     ): ExoPlayer {
         val loadControl = SteadyLoadControl()
@@ -660,7 +661,7 @@ class PlayerManagerImpl @Inject constructor(
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .setRenderersFactory(renderersFactory)
-            .setTrackSelector(createTrackSelector(tunneling))
+            .setTrackSelector(createTrackSelector())
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .setHandleAudioBecomingNoisy(true)
@@ -683,7 +684,6 @@ class PlayerManagerImpl @Inject constructor(
         mediaSourceFactory: MediaSource.Factory,
         mediaSource: MediaSource,
         mediaExtractor: MediaExtractorCompat,
-        tunneling: Boolean,
     ): ExoPlayer? {
         var result: ExoPlayer? = null
         providerSessionState.runIfCurrent(generation) {
@@ -692,7 +692,6 @@ class PlayerManagerImpl @Inject constructor(
                     val listener = createPlayerListener(generation)
                     createPlayer(
                         mediaSourceFactory = mediaSourceFactory,
-                        tunneling = tunneling,
                         listener = listener,
                     ).also { createdPlayer ->
                         timber.d("player instance updated")
@@ -739,13 +738,12 @@ class PlayerManagerImpl @Inject constructor(
         Codecs.createRenderersFactory(context)
     }
 
-    private fun createTrackSelector(tunneling: Boolean): TrackSelector {
+    private fun createTrackSelector(): TrackSelector {
         return DefaultTrackSelector(context).apply {
             setParameters(
                 buildUponParameters()
                     // The quality follows the connection; forcing the highest one made it stall.
                     .setForceHighestSupportedBitrate(false)
-                    .setTunnelingEnabled(tunneling)
             )
         }
     }
@@ -797,6 +795,7 @@ class PlayerManagerImpl @Inject constructor(
         providerSessionState.runIfCurrent(generation) {
             if (state == Player.STATE_READY) {
                 readyGeneration = generation
+                quickEndingPolicy.onReady(generation)
                 isReconnecting.value = false
             }
             // The player goes idle between tries; to the person it is still loading.
@@ -1147,6 +1146,17 @@ class PlayerManagerImpl @Inject constructor(
             settings[PreferencesKeys.RECONNECT_MODE] == ReconnectMode.RECONNECT &&
             providerSessionState.isCurrent(generation)
         ) {
+            if (!quickEndingPolicy.shouldRepeat(generation)) {
+                timber.w("the stream keeps ending as soon as it starts")
+                providerSessionState.runIfCurrent(generation) {
+                    playbackException.value = PlaybackException(
+                        "The stream keeps ending as soon as it starts",
+                        null,
+                        ERROR_CODE_KEEPS_ENDING,
+                    )
+                }
+                return
+            }
             val command = mediaCommand.value
             mainCoroutineScope.launch {
                 val replayGeneration = providerSessionState.beginGenerationIfCurrent(generation)

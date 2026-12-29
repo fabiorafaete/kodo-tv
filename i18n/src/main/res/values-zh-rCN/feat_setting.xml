@@ -63,7 +63,6 @@
     <string name="feat_setting_playlist_show_action">显示</string>
     <string name="feat_setting_playlist_show_channel_action_description">显示已屏蔽频道 %1$s</string>
     <string name="feat_setting_playlist_show_category_action_description">显示已屏蔽分类 %1$s</string>
-    <string name="feat_setting_connect_timeout">最大超时时间</string>
     <string name="feat_setting_god_mode">上帝模式</string>
     <string name="feat_setting_god_mode_description">通过物理按键调节界面</string>
     <string name="feat_setting_experimental_mode">试验特性</string>
@@ -81,11 +80,6 @@
     <string name="feat_setting_clip_mode_stretched">拉伸</string>
     <string name="feat_setting_auto_refresh_channels">自动刷新频道</string>
     <string name="feat_setting_auto_refresh_channels_description">进入播放列表自动刷新</string>
-    <string name="feat_setting_full_info_player">详细信息的播放器</string>
-    <string name="feat_setting_full_info_player_description">播放器中展示更多的信息</string>
-    <string name="feat_setting_slider">拖动条</string>
-    <string name="feat_setting_no_picture_mode">无图模式</string>
-    <string name="feat_setting_no_picture_mode_description">可能会对性能有所提升</string>
     <string name="feat_setting_system_setting">系统设置</string>
     <string name="feat_setting_script_management_import_js">导入Javascript</string>
     <string name="feat_setting_enqueue_subscribe">订阅任务已添加至队列</string>
@@ -104,13 +98,7 @@
     <string name="feat_setting_colorful_background">炫彩背景</string>
     <string name="feat_setting_restore_schemes">恢复主题</string>
     <string name="feat_setting_not_implementation">此功能当前版本不可用</string>
-    <string name="feat_setting_zapping_mode">换台模式</string>
-    <string name="feat_setting_zapping_mode_description">开启小窗预览而不是直接播放</string>
-    <string name="feat_setting_screencast">投屏</string>
-    <string name="feat_setting_screen_rotating">屏幕旋转</string>
-    <string name="feat_setting_screen_rotating_description">只有当系统屏幕旋转解锁时可用</string>
     <string name="feat_setting_optional_features">可选功能</string>
-    <string name="feat_setting_unseen_limit">推荐许久未见的流媒体</string>
     <string name="feat_setting_reconnect_mode">自动重连</string>
     <string name="feat_setting_reconnect_mode_no">永不</string>
     <string name="feat_setting_reconnect_mode_retry">仅在失败时</string>
@@ -119,17 +107,13 @@
     <string name="feat_setting_appearance_hint_edit_color">长按编辑颜色</string>
     <string name="feat_setting_theme_parchment">暖纸</string>
     <string name="feat_setting_theme_ink">暖墨</string>
-    <string name="feat_setting_tunneling">隧道模式</string>
-    <string name="feat_setting_tunneling_description">改善 4K/HDR 内容的播放</string>
     <string name="feat_setting_label_backup">备份</string>
     <string name="feat_setting_label_restore">恢复</string>
     <string name="feat_setting_canvas_dark">夜间</string>
     <string name="feat_setting_canvas_light">日间</string>
     <string name="feat_setting_canvas_apply">应用</string>
     <string name="feat_setting_canvas_reset">重制</string>
-    <string name="feat_setting_epg_clock_mode">12小时制节目单</string>
     <string name="feat_setting_remote_control">遥控器</string>
-    <string name="feat_setting_remote_control_description">开启遥控电视的能力</string>
     <string name="feat_setting_remote_control_tv_side">遥控器</string>
     <string name="feat_setting_remote_control_tv_side_description">允许智能手机控制你的电视</string>
     <string name="feat_setting_subscribe_for_tv">添加到电视</string>
@@ -144,9 +128,6 @@
     <string name="feat_setting_placeholder_password">密码</string>
     <string name="feat_setting_warning_xtream_takes_much_more_time">这可能会花费更久的时间</string>
     <string name="feat_setting_back_home">回到主页</string>
-    <string name="feat_setting_always_replay">总是显示重播按钮</string>
-    <string name="feat_setting_player_panel">播放器控制台</string>
-    <string name="feat_setting_player_panel_description">竖屏状态下上滑播放器</string>
     <string name="feat_setting_cache">边播边存</string>
     <string name="feat_setting_cache_description">此选项可能导致无法正常播放</string>
     <string name="feat_setting_clear_cache">清空缓存</string>
@@ -294,4 +275,14 @@
     <string name="feat_setting_extension_capability_optional">可选</string>
     <string name="feat_setting_extension_capability_granted">已授予</string>
     <string name="feat_setting_extension_capability_not_granted">未授予</string>
+    <string name="feat_setting_playlist_kind_live">直播频道</string>
+    <string name="feat_setting_playlist_kind_series">剧集</string>
+    <string name="feat_setting_playlist_kind_movies">电影</string>
+    <string name="feat_setting_playlist_kind_guide">节目指南</string>
+    <plurals name="feat_setting_playlist_series_count">
+        <item quantity="other">%1$d 部剧集</item>
+    </plurals>
+    <plurals name="feat_setting_playlist_movie_count">
+        <item quantity="other">%1$d 部电影</item>
+    </plurals>
 </resources>

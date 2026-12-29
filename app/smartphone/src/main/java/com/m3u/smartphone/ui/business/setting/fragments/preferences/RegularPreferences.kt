@@ -6,7 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -33,18 +33,21 @@ internal fun RegularPreferences(
     ) {
         Preference(
             title = stringResource(string.feat_setting_playlist_management),
-            icon = Icons.Rounded.MusicNote,
+            content = stringResource(string.feat_setting_menu_playlists_description),
+            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
             selected = fragment.isPlaylistDestination(),
             onClick = navigateToPlaylistManagement
         )
         Preference(
             title = stringResource(string.feat_setting_appearance).title(),
+            content = stringResource(string.feat_setting_menu_appearance_description),
             icon = Icons.Rounded.ColorLens,
             selected = fragment == SettingDestination.Appearance,
             onClick = navigateToThemeSelector
         )
         Preference(
             title = stringResource(string.feat_setting_optional_features).title(),
+            content = stringResource(string.feat_setting_menu_playback_description),
             icon = Icons.Rounded.Tune,
             selected = fragment == SettingDestination.Optional,
             onClick = navigateToOptional
@@ -52,6 +55,7 @@ internal fun RegularPreferences(
         if (codecPackEnabled) {
             Preference(
                 title = stringResource(string.feat_setting_codec_pack).title(),
+            content = stringResource(string.feat_setting_menu_codecs_description),
                 icon = Icons.Rounded.Download,
                 selected = fragment == SettingDestination.CodecPack,
                 onClick = navigateToCodecPack

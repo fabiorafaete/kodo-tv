@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+import com.m3u.data.service.ERROR_CODE_KEEPS_ENDING
 import com.m3u.i18n.R.string
 import kotlin.time.Duration
 
@@ -28,6 +29,8 @@ internal object ChannelMaskUtils {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
             string.feat_channel_playback_error_network
+
+        ERROR_CODE_KEEPS_ENDING -> string.feat_channel_playback_error_off_air
 
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
             val status = (e.cause as? InvalidResponseCodeException)?.responseCode

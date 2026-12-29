@@ -8,7 +8,7 @@
     <string name="feat_setting_placeholder_title">Nome da playlist</string>
     <string name="feat_setting_placeholder_url">Endereço da playlist</string>
     <string name="feat_setting_label_subscribing">Adicionando…</string>
-    <string name="feat_setting_sync_mode_all">Substituir tudo</string>
+    <string name="feat_setting_sync_mode_all">Substituir tudo, inclusive favoritos</string>
     <string name="feat_setting_sync_mode_keep">Manter favoritos e ocultos</string>
     <string name="feat_setting_sync_mode">Ao atualizar uma playlist</string>
     <string name="feat_setting_playlist_management">Servidores e Playlists</string>
@@ -61,7 +61,6 @@
     <string name="feat_setting_playlist_show_action">Mostrar</string>
     <string name="feat_setting_playlist_show_channel_action_description">Mostrar o canal oculto %1$s</string>
     <string name="feat_setting_playlist_show_category_action_description">Mostrar a categoria oculta %1$s</string>
-    <string name="feat_setting_connect_timeout">Tempo limite de conexão</string>
     <string name="feat_setting_god_mode">Modo Avançado</string>
     <string name="feat_setting_god_mode_description">Ajuste os layouts através botões de volume</string>
     <string name="feat_setting_experimental_mode">Modo experimental</string>
@@ -77,13 +76,8 @@
     <string name="feat_setting_clip_mode_adaptive">Imagem inteira</string>
     <string name="feat_setting_clip_mode_clip">Preencher a tela</string>
     <string name="feat_setting_clip_mode_stretched">Esticar</string>
-    <string name="feat_setting_auto_refresh_channels">Atualização automática</string>
-    <string name="feat_setting_auto_refresh_channels_description">Atualiza automaticamente ao entrar na playlist</string>
-    <string name="feat_setting_full_info_player">Informações completas no player</string>
-    <string name="feat_setting_full_info_player_description">Exibe mais informações no player</string>
-    <string name="feat_setting_slider">Barra de reprodução</string>
-    <string name="feat_setting_no_picture_mode">Ocultar imagens</string>
-    <string name="feat_setting_no_picture_mode_description">Pode melhorar o desempenho</string>
+    <string name="feat_setting_auto_refresh_channels">Atualizar ao abrir uma lista</string>
+    <string name="feat_setting_auto_refresh_channels_description">Busca canais novos sempre que você entra nela</string>
     <string name="feat_setting_system_setting">Permissões e dados do app</string>
     <string name="feat_setting_script_management_import_js">Importar JavaScript</string>
     <string name="feat_setting_enqueue_subscribe">A playlist será adicionada em instantes</string>
@@ -124,13 +118,7 @@
     <string name="feat_setting_use_dynamic_colors">Cores dinâmicas</string>
     <string name="feat_setting_use_dynamic_colors_unavailable">Está disponível no Android 12+</string>
     <string name="feat_setting_not_implementation">Este recurso não foi implementado ainda</string>
-    <string name="feat_setting_zapping_mode">Prévia do canal</string>
-    <string name="feat_setting_zapping_mode_description">Abre o canal em uma janela pequena, sem sair da lista</string>
-    <string name="feat_setting_screencast">Botão de transmitir para a TV</string>
-    <string name="feat_setting_screen_rotating">Rotação da tela</string>
-    <string name="feat_setting_screen_rotating_description">Disponível quando a rotação do sistema está desbloqueada</string>
     <string name="feat_setting_optional_features">Reprodução e listas</string>
-    <string name="feat_setting_unseen_limit">Sugerir favoritos não vistos há</string>
     <string name="feat_setting_reconnect_mode">Reconexão automática</string>
     <string name="feat_setting_reconnect_mode_no">Nunca</string>
     <string name="feat_setting_reconnect_mode_retry">Apenas quando falhar</string>
@@ -139,8 +127,6 @@
     <string name="feat_setting_appearance_hint_edit_color">Pressione e segure para editar o tema</string>
     <string name="feat_setting_theme_parchment">Pergaminho</string>
     <string name="feat_setting_theme_ink">Tinta</string>
-    <string name="feat_setting_tunneling">Reprodução otimizada para 4K</string>
-    <string name="feat_setting_tunneling_description">Melhora a reprodução de conteúdo em 4K/HDR</string>
     <string name="feat_setting_label_backup">Fazer backup</string>
     <string name="feat_setting_label_restore">Restaurar</string>
     <string name="feat_setting_canvas_dark">Escuro</string>
@@ -148,7 +134,6 @@
     <string name="feat_setting_canvas_apply">Aplicar</string>
     <string name="feat_setting_canvas_reset">Desfazer</string>
     <string name="feat_setting_remote_control">Controle Remoto</string>
-    <string name="feat_setting_remote_control_description">Ativa a capacidade de controlar remotamente sua TV</string>
     <string name="feat_setting_remote_control_tv_side">Controle Remoto</string>
     <string name="feat_setting_remote_control_tv_side_description">Permite que smartphones controlem sua TV</string>
     <string name="feat_setting_subscribe_for_tv">Adicionar à TV</string>
@@ -264,9 +249,6 @@
     <string name="feat_setting_hide_password">Ocultar senha</string>
     <string name="feat_setting_warning_xtream_takes_much_more_time">Isso pode levar algum tempo</string>
     <string name="feat_setting_back_home">Voltar</string>
-    <string name="feat_setting_always_replay">Sempre mostrar o botão de replay</string>
-    <string name="feat_setting_player_panel">Painel do player</string>
-    <string name="feat_setting_player_panel_description">Deslize o player para expandi-lo no modo retrato</string>
     <string name="feat_setting_cache">Cache enquanto reproduz</string>
     <string name="feat_setting_cache_description">Esta opção pode impedir a reprodução normal</string>
     <string name="feat_setting_clear_cache">Limpar cache</string>
@@ -280,8 +262,6 @@
     <string name="feat_setting_epg_added">Você pode associar uma playlist ao EPG</string>
     <string name="feat_setting_colorful_background">Fundo colorido</string>
     <string name="feat_setting_restore_schemes">Restaurar temas</string>
-    <string name="feat_setting_epg_clock_mode">Relógio de 12 horas na programação</string>
-    <string name="feat_setting_compact_dimension">Layout compacto</string>
     <string name="feat_setting_randomly_in_favourite">Aleatório apenas nos favoritos</string>
     <string name="feat_setting_codec_pack">Componentes de vídeo</string>
     <string name="feat_setting_codec_pack_status">Status do componente</string>
@@ -302,4 +282,30 @@
     <string name="feat_setting_section_video">Vídeo</string>
     <string name="feat_setting_section_player">Player</string>
     <string name="feat_setting_section_playlists">Playlists</string>
+    <string name="feat_setting_update_all">Atualizar tudo</string>
+    <string name="feat_setting_update_all_description">Canais, filmes, séries e programação de todas as listas</string>
+    <string name="feat_setting_update_all_cancel">Cancelar atualização</string>
+    <string name="feat_setting_update_all_progress">%1$d de %2$d: %3$s</string>
+    <string name="feat_setting_update_all_succeeded">Tudo atualizado</string>
+    <string name="feat_setting_update_all_failed">Não foi possível atualizar %1$d de %2$d. Toque para tentar de novo.</string>
+    <string name="feat_setting_playlist_kind_live">Canais ao vivo</string>
+    <string name="feat_setting_playlist_kind_series">Séries</string>
+    <string name="feat_setting_playlist_kind_movies">Filmes</string>
+    <string name="feat_setting_playlist_kind_guide">Programação</string>
+    <string name="feat_setting_menu_playlists_description">Adicionar, renomear, atualizar ou remover listas</string>
+    <string name="feat_setting_menu_appearance_description">Tema, cores e ajuste da imagem</string>
+    <string name="feat_setting_menu_playback_description">O que fazer quando o vídeo termina e ao atualizar listas</string>
+    <string name="feat_setting_menu_codecs_description">Suporte a mais formatos de vídeo</string>
+    <string name="feat_setting_system_setting_description">Abre as configurações do app no Android</string>
+    <string name="feat_setting_app_update_description">Verifica se há uma versão nova do app</string>
+    <string name="feat_setting_repeat_when_ended">Reproduzir de novo quando terminar</string>
+    <string name="feat_setting_repeat_when_ended_description">Reabre canais que param sozinhos e recomeça os vídeos</string>
+    <plurals name="feat_setting_playlist_series_count">
+        <item quantity="one">%1$d série</item>
+        <item quantity="other">%1$d séries</item>
+    </plurals>
+    <plurals name="feat_setting_playlist_movie_count">
+        <item quantity="one">%1$d filme</item>
+        <item quantity="other">%1$d filmes</item>
+    </plurals>
 </resources>

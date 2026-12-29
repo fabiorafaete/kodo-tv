@@ -26,8 +26,6 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.m3u.business.playlist.ChannelWithProgramme
 import com.m3u.data.database.model.Channel
-import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
-import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.smartphone.ui.material.ktx.plus
 import com.m3u.smartphone.ui.material.model.LocalSpacing
@@ -52,12 +50,9 @@ internal fun ChannelGallery(
 ) {
     val spacing = LocalSpacing.current
 
-    val noPictureMode by preferenceOf(PreferencesKeys.NO_PICTURE_MODE)
-
     val actualRowCount by remember(isVodOrSeriesPlaylist, rowCount) {
         derivedStateOf {
             when {
-                noPictureMode -> rowCount
                 isVodOrSeriesPlaylist -> rowCount + 2
                 else -> rowCount
             }

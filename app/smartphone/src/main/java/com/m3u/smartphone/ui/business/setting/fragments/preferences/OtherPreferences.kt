@@ -34,6 +34,7 @@ internal fun OtherPreferences(
     ) {
         TrailingIconPreference(
             title = stringResource(string.feat_setting_system_setting).title(),
+            content = stringResource(string.feat_setting_system_setting_description),
             icon = Icons.Rounded.PermDeviceInformation,
             trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
             onClick = {
@@ -52,6 +53,7 @@ internal fun OtherPreferences(
         if (updateViewModel.isEnabled) {
             Preference(
                 title = stringResource(string.ui_update_check),
+                content = stringResource(string.feat_setting_app_update_description),
                 icon = Icons.Rounded.SystemUpdate,
                 onClick = {
                     updateViewModel.check { found ->

@@ -61,7 +61,6 @@
     <string name="feat_setting_playlist_show_action">Einblenden</string>
     <string name="feat_setting_playlist_show_channel_action_description">Versteckten Sender %1$s einblenden</string>
     <string name="feat_setting_playlist_show_category_action_description">Versteckte Kategorie %1$s einblenden</string>
-    <string name="feat_setting_connect_timeout">Verbindung beendet</string>
     <string name="feat_setting_god_mode">Gott-Modus</string>
     <string name="feat_setting_god_mode_description">Layouts mit Lautstärketasten ändern</string>
     <string name="feat_setting_experimental_mode">Experimenteller Modus</string>
@@ -79,11 +78,6 @@
     <string name="feat_setting_clip_mode_stretched">gestreckt</string>
     <string name="feat_setting_auto_refresh_channels">autom. Aktualisierung</string>
     <string name="feat_setting_auto_refresh_channels_description">autom. aktualisierung, wenn die Playlist aufgerufen wird</string>
-    <string name="feat_setting_full_info_player">Player-Info</string>
-    <string name="feat_setting_full_info_player_description">weitere Infos im Player anzeigen</string>
-    <string name="feat_setting_slider">Suchleiste</string>
-    <string name="feat_setting_no_picture_mode">keine Sendericons anzeigen</string>
-    <string name="feat_setting_no_picture_mode_description">kann die Leistung verbessern</string>
     <string name="feat_setting_system_setting">Systemeinstellung</string>
     <string name="feat_setting_script_management_import_js">importiere Javascript</string>
     <string name="feat_setting_enqueue_subscribe">Abo der Warteschlange hinzugefügt</string>
@@ -124,13 +118,7 @@
     <string name="feat_setting_use_dynamic_colors">dynamische Farben</string>
     <string name="feat_setting_use_dynamic_colors_unavailable">Ab Android 12 verfügbar</string>
     <string name="feat_setting_not_implementation">Funktion ist für die aktuelle Version nicht verfügbar</string>
-    <string name="feat_setting_zapping_mode">Zapping-Modus</string>
-    <string name="feat_setting_zapping_mode_description">Schnelle Vorschau vor der Wiedergabe des Streams</string>
-    <string name="feat_setting_screencast">Screencast</string>
-    <string name="feat_setting_screen_rotating">Screen rotiert</string>
-    <string name="feat_setting_screen_rotating_description">verfügbar, wenn die Systemrotation entsperrt ist</string>
     <string name="feat_setting_optional_features">optionale Player-Funktionen</string>
-    <string name="feat_setting_unseen_limit">ungesehene Lieblingsstreams anzeigen</string>
     <string name="feat_setting_reconnect_mode">autom. neuverbindung</string>
     <string name="feat_setting_reconnect_mode_no">nie</string>
     <string name="feat_setting_reconnect_mode_retry">erst wenn es fehlschlägt</string>
@@ -139,17 +127,13 @@
     <string name="feat_setting_appearance_hint_edit_color">gedrückt halten, um die Farbe zu ändern</string>
     <string name="feat_setting_theme_parchment">Pergament</string>
     <string name="feat_setting_theme_ink">Tinte</string>
-    <string name="feat_setting_tunneling">Tunnel-Modus</string>
-    <string name="feat_setting_tunneling_description">Verbessere Wiedergabe von 4K/HDR-Inhalten</string>
     <string name="feat_setting_label_backup">Sichern</string>
     <string name="feat_setting_label_restore">Wiederherstellen</string>
     <string name="feat_setting_canvas_dark">dunkel</string>
     <string name="feat_setting_canvas_light">hell</string>
     <string name="feat_setting_canvas_apply">anwenden</string>
     <string name="feat_setting_canvas_reset">zurücksetzen</string>
-    <string name="feat_setting_epg_clock_mode">EPG 12h Modus</string>
     <string name="feat_setting_remote_control">Fernbedienung</string>
-    <string name="feat_setting_remote_control_description">Fernsteuerung des Fernsehers aktivieren</string>
     <string name="feat_setting_remote_control_tv_side">Fernbedienung</string>
     <string name="feat_setting_remote_control_tv_side_description">Smartphones erlauben, den Fernseher zu steuern</string>
     <string name="feat_setting_subscribe_for_tv">Auf TV hinzufügen</string>
@@ -263,9 +247,6 @@
     <string name="feat_setting_placeholder_password">Passwort</string>
     <string name="feat_setting_warning_xtream_takes_much_more_time">Xtream kann länger dauern</string>
     <string name="feat_setting_back_home">zurück</string>
-    <string name="feat_setting_always_replay">Wiedergabeschaltfläche immer anzeigen</string>
-    <string name="feat_setting_player_panel">Player-Panel</string>
-    <string name="feat_setting_player_panel_description">Wische über den Player, um ins Hochformat zu ändern</string>
     <string name="feat_setting_cache">Cache bei Wiedergabe</string>
     <string name="feat_setting_cache_description">Diese Option verhindert möglicherweise die normale Wiedergabe</string>
     <string name="feat_setting_clear_cache">leere Cache</string>
@@ -281,4 +262,16 @@
     <string name="feat_setting_placeholder_epg">EPG-URL</string>
     <string name="feat_setting_epg_added">Anschließend kannst Du die Playlist mit dem EPG verknüpfen</string>
     <string name="feat_setting_randomly_in_favourite">Zufällige Wiedergabe von Favoriten</string>
+    <string name="feat_setting_playlist_kind_live">Live-Kanäle</string>
+    <string name="feat_setting_playlist_kind_series">Serien</string>
+    <string name="feat_setting_playlist_kind_movies">Filme</string>
+    <string name="feat_setting_playlist_kind_guide">Programmführer</string>
+    <plurals name="feat_setting_playlist_series_count">
+        <item quantity="one">%1$d Serie</item>
+        <item quantity="other">%1$d Serien</item>
+    </plurals>
+    <plurals name="feat_setting_playlist_movie_count">
+        <item quantity="one">%1$d Film</item>
+        <item quantity="other">%1$d Filme</item>
+    </plurals>
 </resources>

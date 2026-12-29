@@ -45,8 +45,6 @@ import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
-import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
-import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Programme
@@ -87,8 +85,6 @@ internal fun ChannelItem(
     val moreOptionsString = stringResource(string.ui_action_more_options)
     val neverPlayedString = stringResource(string.ui_sort_never_played)
 
-    val noPictureMode by preferenceOf(PreferencesKeys.NO_PICTURE_MODE)
-
     val star = remember(favourite) {
         movableContentOf {
             Crossfade(
@@ -113,7 +109,7 @@ internal fun ChannelItem(
         shape = AbsoluteSmoothCornerShape(spacing.medium, 65)
     ) {
         when {
-            !noPictureMode && isVodOrSeriesPlaylist -> {
+            isVodOrSeriesPlaylist -> {
                 Box(
                     modifier = Modifier
                         .combinedClickable(
@@ -210,7 +206,7 @@ internal fun ChannelItem(
                             fontWeight = FontWeight.Bold,
                         )
                     },
-                    leadingContent = composableOf(!noPictureMode) {
+                    leadingContent = {
                         AsyncImage(
                             model = cover,
                             contentDescription = null,
@@ -273,12 +269,11 @@ internal fun ChannelItem(
 internal fun Programme.readText(
     timeColor: Color = MaterialTheme.colorScheme.secondary
 ): AnnotatedString = buildAnnotatedString {
-    val clockMode by preferenceOf(PreferencesKeys.CLOCK_MODE)
     val formatLocale = LocalConfiguration.current.locales[0]
 
     val start = Instant.fromEpochMilliseconds(start)
         .toLocalDateTime(TimeZone.currentSystemDefault())
-        .formatEOrSh(clockMode, locale = formatLocale)
+        .formatEOrSh(twelveHourClock = false, locale = formatLocale)
     withStyle(
         SpanStyle(color = timeColor, fontWeight = FontWeight.SemiBold)
     ) {

@@ -43,6 +43,7 @@
     <string name="feat_channel_playback_error_refused">O servidor da lista recusou este conteúdo. Ele pode estar fora do ar, ocupado ou o seu acesso pode ter vencido. Código %1$d</string>
     <string name="feat_channel_playback_error_silent">O servidor da lista não entregou este vídeo. Tente outro ou volte mais tarde. Código %1$d</string>
     <string name="feat_channel_playback_error_format">Este celular não consegue abrir o formato deste vídeo. Código %1$d</string>
+    <string name="feat_channel_playback_error_off_air">Parece estar fora do ar: o servidor da lista só envia alguns segundos. Tente outro ou volte mais tarde.</string>
     <string name="feat_channel_mirror_title">Vídeo na TV pelo espelhamento</string>
     <string name="feat_channel_mirror_hint">Para a imagem continuar na TV, apague a tela por aqui em vez de apertar o botão de ligar e desligar.</string>
     <string name="feat_channel_mirror_darken">Apagar a tela do celular</string>

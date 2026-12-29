@@ -65,7 +65,6 @@
     <string name="feat_setting_playlist_show_action">Afișează</string>
     <string name="feat_setting_playlist_show_channel_action_description">Afișează canalul ascuns %1$s</string>
     <string name="feat_setting_playlist_show_category_action_description">Afișează categoria ascunsă %1$s</string>
-    <string name="feat_setting_connect_timeout">eroare conectare</string>
     <string name="feat_setting_god_mode">mod suprem</string>
     <string name="feat_setting_god_mode_description">aranjare ecran cu tastele fizice de volum</string>
     <string name="feat_setting_experimental_mode">mod experimental</string>
@@ -83,11 +82,6 @@
     <string name="feat_setting_clip_mode_stretched">tot ecranul</string>
     <string name="feat_setting_auto_refresh_channels">actualizare automata</string>
     <string name="feat_setting_auto_refresh_channels_description">actualizare automata la deschidere lista</string>
-    <string name="feat_setting_full_info_player">informatii complete</string>
-    <string name="feat_setting_full_info_player_description">arata mai multe informatii in player</string>
-    <string name="feat_setting_slider">bara de cautare</string>
-    <string name="feat_setting_no_picture_mode">fara logo canale</string>
-    <string name="feat_setting_no_picture_mode_description">poate imbunatati performanta</string>
     <string name="feat_setting_system_setting">setari sistem</string>
     <string name="feat_setting_script_management_import_js">import Javascript</string>
     <string name="feat_setting_enqueue_subscribe">o cerere de abonare a fost adaugata in lista de asteptare</string>
@@ -128,13 +122,7 @@
     <string name="feat_setting_use_dynamic_colors">culori dinamice</string>
     <string name="feat_setting_use_dynamic_colors_unavailable">disponibil in versiunea Android 12 si peste</string>
     <string name="feat_setting_not_implementation">aceasta optiune nu este disponibila in versiunea curenta</string>
-    <string name="feat_setting_zapping_mode">mod navigare canale</string>
-    <string name="feat_setting_zapping_mode_description">vizualizare rapida inainte de deschidere canal</string>
-    <string name="feat_setting_screencast">proiectare</string>
-    <string name="feat_setting_screen_rotating">rotire ecran</string>
-    <string name="feat_setting_screen_rotating_description">disponibil cand optiunea de rotire ecran nu este blocata in sistem</string>
     <string name="feat_setting_optional_features">functionalitati optionale player</string>
-    <string name="feat_setting_unseen_limit">recomandare canale favorite nevizualizate in ultima perioada</string>
     <string name="feat_setting_reconnect_mode">auto reconectare</string>
     <string name="feat_setting_reconnect_mode_no">niciodata</string>
     <string name="feat_setting_reconnect_mode_retry">doar la eroare</string>
@@ -143,8 +131,6 @@
     <string name="feat_setting_appearance_hint_edit_color">apasare lunga pentru a modifica culorile</string>
     <string name="feat_setting_theme_parchment">Pergament</string>
     <string name="feat_setting_theme_ink">Cerneală</string>
-    <string name="feat_setting_tunneling">mod tunel</string>
-    <string name="feat_setting_tunneling_description">imbunatatire rulare continut 4K/HDR</string>
     <string name="feat_setting_label_backup">Creează o copie de rezervă</string>
     <string name="feat_setting_label_restore">Restaurează</string>
     <string name="feat_setting_canvas_dark">intunecat</string>
@@ -152,7 +138,6 @@
     <string name="feat_setting_canvas_apply">aplica</string>
     <string name="feat_setting_canvas_reset">anuleaza</string>
     <string name="feat_setting_remote_control">telecomandă</string>
-    <string name="feat_setting_remote_control_description">Activează controlul de la distanță al televizorului</string>
     <string name="feat_setting_remote_control_tv_side">telecomandă</string>
     <string name="feat_setting_remote_control_tv_side_description">Permite telefonului să controleze televizorul</string>
     <string name="feat_setting_subscribe_for_tv">Adaugă pe TV</string>
@@ -267,4 +252,16 @@
     <string name="feat_setting_extension_capability_optional">opțională</string>
     <string name="feat_setting_extension_capability_granted">acordată</string>
     <string name="feat_setting_extension_capability_not_granted">neacordată</string>
+    <string name="feat_setting_playlist_kind_live">Canale în direct</string>
+    <string name="feat_setting_playlist_kind_series">Seriale</string>
+    <string name="feat_setting_playlist_kind_movies">Filme</string>
+    <string name="feat_setting_playlist_kind_guide">Ghid de programe</string>
+    <plurals name="feat_setting_playlist_series_count">
+        <item quantity="one">%1$d serial</item>
+        <item quantity="other">%1$d de seriale</item>
+    </plurals>
+    <plurals name="feat_setting_playlist_movie_count">
+        <item quantity="one">%1$d film</item>
+        <item quantity="other">%1$d de filme</item>
+    </plurals>
 </resources>

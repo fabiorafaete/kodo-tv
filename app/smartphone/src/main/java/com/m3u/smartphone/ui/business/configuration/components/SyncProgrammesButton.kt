@@ -33,6 +33,9 @@ import com.m3u.business.playlist.configuration.PlaylistRefreshStatus
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.material.ktx.rememberUiBidiFormatter
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toJavaLocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @Composable
 internal fun SyncProgrammesButton(
@@ -82,7 +85,11 @@ internal fun SyncProgrammesButton(
 
                         else -> stringResource(
                             string.feat_playlist_configuration_programmes_expired_time,
-                            bidiFormatter.ltr(expired.toString()),
+                            bidiFormatter.ltr(
+                                expired.toJavaLocalDateTime().format(
+                                    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+                                )
+                            ),
                         )
                     },
                     style = MaterialTheme.typography.bodyMedium.copy(

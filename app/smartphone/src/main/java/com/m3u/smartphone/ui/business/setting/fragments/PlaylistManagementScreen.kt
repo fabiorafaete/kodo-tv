@@ -75,6 +75,8 @@ import com.m3u.business.setting.ProviderOperationState
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
+import com.m3u.smartphone.ui.business.setting.components.countLabel
+import com.m3u.smartphone.ui.business.setting.components.kindLabel
 import com.m3u.data.repository.provider.ProviderAccountSummary
 import com.m3u.data.worker.playlistWorkTag
 import com.m3u.i18n.R.plurals
@@ -603,11 +605,8 @@ private fun PlaylistSubscriptionRow(
         ?.takeIf(String::isNotBlank)
         ?.let(bidiFormatter::natural)
         ?: stringResource(playlist.source.resId)
-    val count = pluralStringResource(
-        plurals.feat_setting_playlist_channel_count,
-        channelCount,
-        channelCount,
-    )
+    val count = playlist.countLabel(channelCount)
+    val kind = playlist.kindLabel()
     val sourceIcon = when (playlist.source) {
         DataSource.M3U -> Icons.Rounded.Link
         DataSource.Xtream -> Icons.Rounded.Cloud
@@ -630,7 +629,7 @@ private fun PlaylistSubscriptionRow(
         supportingContent = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = source,
+                    text = listOfNotNull(kind, source).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         textDirection = TextDirection.ContentOrLtr,
                     ),

@@ -9,7 +9,7 @@
     <string name="feat_playlist_configuration_enabled_epgs">Enabled EPG sources</string>
     <string name="feat_playlist_configuration_sync_programmes">Sync programmes</string>
     <string name="feat_playlist_configuration_cancel_sync_programmes">Cancel programme sync</string>
-    <string name="feat_playlist_configuration_programmes_expired_time">Expires: %s</string>
+    <string name="feat_playlist_configuration_programmes_expired_time">Available until %s</string>
     <string name="feat_playlist_configuration_programmes_expired">Cached programmes are out of date</string>
     <string name="feat_playlist_configuration_auto_refresh_programmes">Automatically refresh programmes</string>
     <string name="feat_playlist_configuration_auto_refresh_programmes_description">At app startup</string>

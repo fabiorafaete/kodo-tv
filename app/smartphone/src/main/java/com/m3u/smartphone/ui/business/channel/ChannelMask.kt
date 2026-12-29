@@ -90,8 +90,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.media3.common.Player
 import com.m3u.business.channel.PlayerState
-import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
-import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.suggest.any
 import com.m3u.core.foundation.suggest.suggestAll
 import com.m3u.core.foundation.ui.composableOf
@@ -175,10 +173,6 @@ fun ChannelMask(
     )
     val volumeUpText = stringResource(string.feat_channel_cd_volume_up)
     val volumeDownText = stringResource(string.feat_channel_cd_volume_down)
-    val slider by preferenceOf(PreferencesKeys.SLIDER)
-    val screencast by preferenceOf(PreferencesKeys.SCREENCAST)
-    val alwaysShowReplay by preferenceOf(PreferencesKeys.ALWAYS_SHOW_REPLAY)
-    val screenRotating by preferenceOf(PreferencesKeys.SCREEN_ROTATING)
 
     val isStaticAndSeekable by remember(
         playerState.player,
@@ -207,10 +201,9 @@ fun ChannelMask(
 
     val contentPosition by produceState(
         initialValue = -1L,
-        isStaticAndSeekable,
-        slider
+        isStaticAndSeekable
     ) {
-        while (slider && isStaticAndSeekable) {
+        while (isStaticAndSeekable) {
             value = playerState.player?.currentPosition ?: -1L
             delay(500.milliseconds)
         }
@@ -218,10 +211,9 @@ fun ChannelMask(
     }
     val contentDuration by produceState(
         initialValue = -1L,
-        isStaticAndSeekable,
-        slider
+        isStaticAndSeekable
     ) {
-        while (slider && isStaticAndSeekable) {
+        while (isStaticAndSeekable) {
             value = playerState.player?.duration?.absoluteValue ?: -1L
             delay(500.milliseconds)
         }
@@ -353,7 +345,7 @@ fun ChannelMask(
                     )
                 )
 
-                if (screencast && supportsDirectSharing) {
+                if (supportsDirectSharing) {
                     MaskButton(
                         state = maskState,
                         icon = Icons.Rounded.Cast,
@@ -375,7 +367,6 @@ fun ChannelMask(
                 val centerRole = MaskCenterRole.of(
                     playerState.playState,
                     playerState.isPlaying,
-                    alwaysShowReplay,
                     playerState.playerError
                 )
                 Box(Modifier.size(48.dp)) {
@@ -473,10 +464,7 @@ fun ChannelMask(
                     suggest { !currentUseVertical }
                     suggest { playStateDisplayText.isNotEmpty() }
                     suggest { exceptionDisplayText.isNotEmpty() }
-                    suggestAll {
-                        suggest { isStaticAndSeekable }
-                        suggest { slider }
-                    }
+                    suggest { isStaticAndSeekable }
                 }
             ) {
                 Column(
@@ -510,7 +498,7 @@ fun ChannelMask(
                     }
                     if (playStateDisplayText.isNotEmpty()
                         || exceptionDisplayText.isNotEmpty()
-                        || (isStaticAndSeekable && slider)
+                        || isStaticAndSeekable
                     ) {
                         Spacer(
                             modifier = Modifier.height(spacing.small)
@@ -551,7 +539,7 @@ fun ChannelMask(
                     )
                 )
             },
-            slider = composableOf(slider && isStaticAndSeekable) {
+            slider = composableOf(isStaticAndSeekable) {
                 SliderImpl(
                     contentDuration = contentDuration,
                     contentPosition = contentPosition,
@@ -803,12 +791,11 @@ private enum class MaskCenterRole {
         fun of(
             @Player.State playState: Int,
             isPlaying: Boolean,
-            alwaysShowReplay: Boolean,
             playerError: Exception?,
-        ): MaskCenterRole = remember(playState, alwaysShowReplay, playerError, isPlaying) {
+        ): MaskCenterRole = remember(playState, playerError, isPlaying) {
             when {
                 playState == Player.STATE_BUFFERING -> Loading
-                alwaysShowReplay || playState in arrayOf(
+                playState in arrayOf(
                     Player.STATE_IDLE,
                     Player.STATE_ENDED
                 ) || playerError != null -> Replay

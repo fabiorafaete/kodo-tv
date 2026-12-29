@@ -12,8 +12,6 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FitScreen
-import androidx.compose.material.icons.rounded.FormatSize
-import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
@@ -47,8 +45,6 @@ internal fun AppearanceFragment(
     val useDynamicColors = dynamicColorsPreference.value
     val useDynamicColorsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var clipMode by mutablePreferenceOf(PreferencesKeys.CLIP_MODE)
-    var compactDimension by mutablePreferenceOf(PreferencesKeys.COMPACT_DIMENSION)
-    var noPictureMode by mutablePreferenceOf(PreferencesKeys.NO_PICTURE_MODE)
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(spacing.small),
@@ -116,28 +112,6 @@ internal fun AppearanceFragment(
                     }
                 }
             )
-        }
-        // Only shown to whoever turned them on before and may want to go back.
-        if (compactDimension) {
-            item {
-                SwitchSharedPreference(
-                    title = string.feat_setting_compact_dimension,
-                    icon = Icons.Rounded.FormatSize,
-                    checked = compactDimension,
-                    onChanged = { compactDimension = !compactDimension }
-                )
-            }
-        }
-        if (noPictureMode) {
-            item {
-                SwitchSharedPreference(
-                    title = string.feat_setting_no_picture_mode,
-                    content = string.feat_setting_no_picture_mode_description,
-                    icon = Icons.Rounded.HideImage,
-                    checked = noPictureMode,
-                    onChanged = { noPictureMode = !noPictureMode }
-                )
-            }
         }
     }
 }

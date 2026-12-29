@@ -17,7 +17,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -151,14 +150,11 @@ fun themePreferencesOf(
 }
 
 private val PREFERENCES: Map<Preferences.Key<*>, Any> = buildMap {
-    put(PreferencesKeys.PLAYLIST_STRATEGY, PlaylistStrategy.ALL)
+    put(PreferencesKeys.PLAYLIST_STRATEGY, PlaylistStrategy.KEEP)
     put(PreferencesKeys.ROW_COUNT, 1)
-    put(PreferencesKeys.CONNECT_TIMEOUT, ConnectTimeout.SHORT)
     put(PreferencesKeys.GOD_MODE, false)
     put(PreferencesKeys.CLIP_MODE, ClipMode.ADAPTIVE)
     put(PreferencesKeys.AUTO_REFRESH_CHANNELS, false)
-    put(PreferencesKeys.FULL_INFO_PLAYER, false)
-    put(PreferencesKeys.NO_PICTURE_MODE, false)
     put(PreferencesKeys.DARK_MODE, ThemePreference.DEFAULT.isDark)
     put(
         PreferencesKeys.USE_DYNAMIC_COLORS,
@@ -169,28 +165,25 @@ private val PREFERENCES: Map<Preferences.Key<*>, Any> = buildMap {
         ThemePreferencesSnapshot.DEFAULT.followSystemTheme,
     )
     put(PreferencesKeys.ZAPPING_MODE, false)
-    put(PreferencesKeys.SCREENCAST, true)
-    put(PreferencesKeys.SCREEN_ROTATING, false)
-    put(PreferencesKeys.UNSEENS_MILLISECONDS, UnseensMilliseconds.DAYS_3)
     put(PreferencesKeys.RECONNECT_MODE, ReconnectMode.NO)
     put(PreferencesKeys.COLOR_ARGB, ThemePreference.DEFAULT.argb)
     put(PreferencesKeys.THEME_STYLE, ThemePreference.DEFAULT.style)
     put(PreferencesKeys.THEME_PRESET_ID, ThemePreference.DEFAULT.presetId)
-    put(PreferencesKeys.TUNNELING, false)
-    put(PreferencesKeys.CLOCK_MODE, false)
     put(PreferencesKeys.REMOTE_CONTROL, false)
-    put(PreferencesKeys.SLIDER, true)
-    put(PreferencesKeys.ALWAYS_SHOW_REPLAY, false)
-    put(PreferencesKeys.PLAYER_PANEL, true)
-    put(PreferencesKeys.COMPACT_DIMENSION, false)
     put(PreferencesKeys.EXTERNAL_EXTENSIONS, false)
 }
+
+/** No longer offered in the settings: whoever changed them could not go back. */
+private val RETIRED: Set<Preferences.Key<*>> = setOf(
+    PreferencesKeys.ZAPPING_MODE,
+    PreferencesKeys.REMOTE_CONTROL,
+)
 
 suspend fun Settings.applyDefaultValues() {
     if (applied.compareAndSet(expectedValue = false, newValue = true)) {
         edit { pref ->
             PREFERENCES.forEach { (key, defaultValue) ->
-                if (key !in pref) {
+                if (key !in pref || key in RETIRED) {
                     val resolvedDefault = if (
                         key == PreferencesKeys.THEME_PRESET_ID &&
                         pref[PreferencesKeys.THEME_STYLE] == ThemeStyle.WARM_EDITORIAL
@@ -212,32 +205,20 @@ object PreferencesKeys {
     val PLAYLIST_STRATEGY = intPreferencesKey("playlist-strategy")
     val ROW_COUNT = intPreferencesKey("rowCount")
 
-    val CONNECT_TIMEOUT = longPreferencesKey("connect-timeout")
     val GOD_MODE = booleanPreferencesKey("god-mode")
 
     val CLIP_MODE = intPreferencesKey("clip-mode")
     val AUTO_REFRESH_CHANNELS = booleanPreferencesKey("auto-refresh-channels")
-    val FULL_INFO_PLAYER = booleanPreferencesKey("full-info-player")
-    val NO_PICTURE_MODE = booleanPreferencesKey("no-picture-mode")
     val DARK_MODE = booleanPreferencesKey("dark-mode")
     val USE_DYNAMIC_COLORS = booleanPreferencesKey("use-dynamic-colors")
     val FOLLOW_SYSTEM_THEME = booleanPreferencesKey("follow-system-theme")
     val ZAPPING_MODE = booleanPreferencesKey("zapping-mode")
-    val SCREENCAST = booleanPreferencesKey("screencast")
-    val SCREEN_ROTATING = booleanPreferencesKey("screen-rotating")
-    val UNSEENS_MILLISECONDS = longPreferencesKey("unseens-milliseconds")
     val RECONNECT_MODE = intPreferencesKey("reconnect-mode")
     val COLOR_ARGB = intPreferencesKey("color-argb")
     val THEME_STYLE = intPreferencesKey("theme-style")
     val THEME_PRESET_ID = stringPreferencesKey("theme-preset-id")
-    val TUNNELING = booleanPreferencesKey("tunneling")
-    val CLOCK_MODE = booleanPreferencesKey("12h-clock-mode")
     val REMOTE_CONTROL = booleanPreferencesKey("remote-control")
 
-    val SLIDER = booleanPreferencesKey("slider")
-    val ALWAYS_SHOW_REPLAY = booleanPreferencesKey("always-show-replay")
-    val PLAYER_PANEL = booleanPreferencesKey("player_panel")
 
-    val COMPACT_DIMENSION = booleanPreferencesKey("compact-dimension")
     val EXTERNAL_EXTENSIONS = booleanPreferencesKey("external-extensions")
 }

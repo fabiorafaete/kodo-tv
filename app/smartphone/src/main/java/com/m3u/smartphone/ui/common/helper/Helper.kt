@@ -4,7 +4,6 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
-import android.provider.Settings
 import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -80,20 +79,6 @@ class Helper(private val activity: ComponentActivity) {
                 if (isDark) SystemBarStyle.dark(Color.TRANSPARENT)
                 else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
             )
-        }
-    var brightness: Float
-        get() = try {
-            Settings.System.getInt(
-                activity.contentResolver,
-                Settings.System.SCREEN_BRIGHTNESS
-            ) / 255f
-        } catch (_: Settings.SettingNotFoundException) {
-            -1f
-        }
-        set(value) {
-            activity.window.attributes = activity.window.attributes.apply {
-                screenBrightness = value
-            }
         }
     var screenOrientation: Int
         get() = activity.requestedOrientation

@@ -444,7 +444,7 @@ class ResourceContractTest {
         const val EXTENSION_KEY_PREFIX = "string/feat_setting_extension_"
         const val REMOTE_CONTROL_UI_PREFIX = "string/ui_remote_control_"
         const val REMOTE_CONTROL_SETTING_PREFIX = "string/feat_setting_remote_"
-        const val REMOTE_CONTROL_RESOURCE_COUNT = 23
+        const val REMOTE_CONTROL_RESOURCE_COUNT = 22
         const val PLAYLIST_KEY_PREFIX = "feat_setting_playlist_"
         const val PLAYLIST_CONFIGURATION_KEY_PREFIX = "feat_playlist_configuration_"
         const val PLAYLIST_BACKUP_FILENAME_KEY =

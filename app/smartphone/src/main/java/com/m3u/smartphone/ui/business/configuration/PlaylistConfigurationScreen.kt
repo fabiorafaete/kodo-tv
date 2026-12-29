@@ -453,34 +453,6 @@ private fun PlaylistConfigurationScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "identity-and-details") {
-                PlaylistDetailsSection(
-                    playlist = playlist,
-                    providerDisplayName = providerDisplayName,
-                    title = title,
-                    userAgent = userAgent,
-                    saveEnabled = hasChanged && !titleInvalid,
-                    titleInvalid = titleInvalid,
-                    onTitleChange = {
-                        title = it.sanitizePlaylistInput(PlaylistInputKind.TITLE)
-                    },
-                    onUserAgentChange = {
-                        userAgent = it.sanitizePlaylistInput(
-                            PlaylistInputKind.USER_AGENT
-                        )
-                    },
-                    onSave = {
-                        if (normalizedTitle != persistedTitle) {
-                            onUpdatePlaylistTitle(normalizedTitle)
-                        }
-                        if (userAgent != persistedUserAgent) {
-                            onUpdatePlaylistUserAgent(userAgent)
-                        }
-                    },
-                    modifier = Modifier.configurationPageWidth(),
-                )
-            }
-
             if (
                 playlist.refreshable ||
                 playlist.epgUrlsOrXtreamXmlUrl().isNotEmpty()
@@ -522,6 +494,34 @@ private fun PlaylistConfigurationScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "identity-and-details") {
+                PlaylistDetailsSection(
+                    playlist = playlist,
+                    providerDisplayName = providerDisplayName,
+                    title = title,
+                    userAgent = userAgent,
+                    saveEnabled = hasChanged && !titleInvalid,
+                    titleInvalid = titleInvalid,
+                    onTitleChange = {
+                        title = it.sanitizePlaylistInput(PlaylistInputKind.TITLE)
+                    },
+                    onUserAgentChange = {
+                        userAgent = it.sanitizePlaylistInput(
+                            PlaylistInputKind.USER_AGENT
+                        )
+                    },
+                    onSave = {
+                        if (normalizedTitle != persistedTitle) {
+                            onUpdatePlaylistTitle(normalizedTitle)
+                        }
+                        if (userAgent != persistedUserAgent) {
+                            onUpdatePlaylistUserAgent(userAgent)
+                        }
+                    },
+                    modifier = Modifier.configurationPageWidth(),
+                )
             }
 
             if (playlist.source == DataSource.M3U) {

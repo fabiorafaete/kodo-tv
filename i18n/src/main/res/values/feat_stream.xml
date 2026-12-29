@@ -43,6 +43,7 @@
     <string name="feat_channel_playback_error_refused">The playlist\'s server refused this. It may be down, busy or your access may have expired. Code %1$d</string>
     <string name="feat_channel_playback_error_silent">The playlist\'s server did not deliver this video. Try another one or try again later. Code %1$d</string>
     <string name="feat_channel_playback_error_format">This phone cannot open this video\'s format. Code %1$d</string>
+    <string name="feat_channel_playback_error_off_air">This seems to be off the air: the playlist\'s server keeps sending only a few seconds. Try another one or try again later.</string>
     <string name="feat_channel_mirror_title">Video on the TV through screen mirroring</string>
     <string name="feat_channel_mirror_hint">To keep the picture on the TV, darken the phone here instead of pressing the power button.</string>
     <string name="feat_channel_mirror_darken">Darken the phone\'s screen</string>

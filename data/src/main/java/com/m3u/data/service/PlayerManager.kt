@@ -125,3 +125,6 @@ val PlayerManager.currentTracks: Flow<Map<@C.TrackType Int, PlayerTrack?>>
                     .firstOrNull()
             }
     }.flowOn(Dispatchers.IO)
+
+/** The stream ends moments after it starts, every time: providers do this with channels off the air. */
+const val ERROR_CODE_KEEPS_ENDING = PlaybackException.CUSTOM_ERROR_CODE_BASE + 1

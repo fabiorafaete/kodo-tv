@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.google.accompanist.permissions.rememberPermissionState
 import androidx.media3.common.Player.STATE_BUFFERING
+import androidx.media3.common.Player.STATE_ENDED
 import com.m3u.business.channel.ChannelViewModel
 import com.m3u.business.channel.PlayerState
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
@@ -83,7 +84,6 @@ fun ChannelRoute(
     val density = LocalDensity.current
     val windowInfo = LocalWindowInfo.current
 
-    val isPanelEnabled by preferenceOf(PreferencesKeys.PLAYER_PANEL)
     val zappingMode by preferenceOf(PreferencesKeys.ZAPPING_MODE)
 
     val requestIgnoreBatteryOptimizations =
@@ -220,7 +220,6 @@ fun ChannelRoute(
 
     PullPanelLayout(
         state = pullPanelLayoutState,
-        enabled = isPanelEnabled,
         aspectRatio = aspectRatio,
         useVertical = useVertical,
         panel = {
@@ -446,10 +445,16 @@ private fun ChannelPlayer(
             )
         }
 
-        LaunchedEffect(playerState.playerError) {
-            if (playerState.playerError != null) {
-                maskState.wake()
+        val hasStopped = playerState.playerError != null || playerState.playState == STATE_ENDED
+        LaunchedEffect(hasStopped) {
+            // The controls stay until something plays again: a black screen explains nothing.
+            if (hasStopped) {
+                maskState.lock(STOPPED_LOCK)
+            } else {
+                maskState.unlock(STOPPED_LOCK)
             }
         }
     }
 }
+
+private const val STOPPED_LOCK = "stopped"

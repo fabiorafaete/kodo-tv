@@ -10,9 +10,9 @@
     <string name="feat_setting_placeholder_title">Playlist name</string>
     <string name="feat_setting_placeholder_url">Playlist URL</string>
     <string name="feat_setting_label_subscribing">Subscribing…</string>
-    <string name="feat_setting_sync_mode_all">all</string>
-    <string name="feat_setting_sync_mode_keep">keep</string>
-    <string name="feat_setting_sync_mode">synchronization strategy</string>
+    <string name="feat_setting_sync_mode_all">Replace everything, favourites included</string>
+    <string name="feat_setting_sync_mode_keep">Keep favourites and hidden channels</string>
+    <string name="feat_setting_sync_mode">When updating a playlist</string>
     <string name="feat_setting_playlist_management">Playlist management</string>
     <string name="feat_setting_playlist_your_playlists">Your playlists</string>
     <string name="feat_setting_playlist_no_playlists">No playlists yet. Add one to start watching.</string>
@@ -67,7 +67,6 @@
     <string name="feat_setting_playlist_show_action">Show</string>
     <string name="feat_setting_playlist_show_channel_action_description">Show hidden channel %1$s</string>
     <string name="feat_setting_playlist_show_category_action_description">Show hidden category %1$s</string>
-    <string name="feat_setting_connect_timeout">connect timeout</string>
     <string name="feat_setting_god_mode">god mode</string>
     <string name="feat_setting_god_mode_description">adjust layouts by physical volume buttons</string>
     <string name="feat_setting_experimental_mode">experimental mode</string>
@@ -85,11 +84,6 @@
     <string name="feat_setting_clip_mode_stretched">stretched</string>
     <string name="feat_setting_auto_refresh_channels">auto refresh channels</string>
     <string name="feat_setting_auto_refresh_channels_description">automatically refreshed when enter the channel</string>
-    <string name="feat_setting_full_info_player">full information player</string>
-    <string name="feat_setting_full_info_player_description">display more information in the player</string>
-    <string name="feat_setting_slider">slider</string>
-    <string name="feat_setting_no_picture_mode">no picture mode</string>
-    <string name="feat_setting_no_picture_mode_description">may improve performance</string>
     <string name="feat_setting_system_setting">system setting</string>
     <string name="feat_setting_script_management_import_js">import Javascript</string>
     <string name="feat_setting_enqueue_subscribe">a subscription task has been added to the queue</string>
@@ -132,13 +126,7 @@
     <string name="feat_setting_colorful_background">colorful background</string>
     <string name="feat_setting_restore_schemes">restore schemes</string>
     <string name="feat_setting_not_implementation">this feature is not available for current version</string>
-    <string name="feat_setting_zapping_mode">zapping mode</string>
-    <string name="feat_setting_zapping_mode_description">quick preview before playing channel</string>
-    <string name="feat_setting_screencast">screencast</string>
-    <string name="feat_setting_screen_rotating">screen rotating</string>
-    <string name="feat_setting_screen_rotating_description">available when system rotating is unlocked</string>
     <string name="feat_setting_optional_features">playback and lists</string>
-    <string name="feat_setting_unseen_limit">recommend long-unseen favorite channels</string>
     <string name="feat_setting_reconnect_mode">auto reconnect</string>
     <string name="feat_setting_reconnect_mode_no">never</string>
     <string name="feat_setting_reconnect_mode_retry">only when failed</string>
@@ -147,17 +135,13 @@
     <string name="feat_setting_appearance_hint_edit_color">long press to edit color</string>
     <string name="feat_setting_theme_parchment">Parchment</string>
     <string name="feat_setting_theme_ink">Ink</string>
-    <string name="feat_setting_tunneling">tunneling mode</string>
-    <string name="feat_setting_tunneling_description">improve playback of 4K/HDR content</string>
     <string name="feat_setting_label_backup">Back up</string>
     <string name="feat_setting_label_restore">Restore</string>
     <string name="feat_setting_canvas_dark">dark</string>
     <string name="feat_setting_canvas_light">light</string>
     <string name="feat_setting_canvas_apply">apply</string>
     <string name="feat_setting_canvas_reset">reset</string>
-    <string name="feat_setting_epg_clock_mode">programme 12h clock mode</string>
     <string name="feat_setting_remote_control">remote control</string>
-    <string name="feat_setting_remote_control_description">turn on the ability to remotely control your TV</string>
     <string name="feat_setting_remote_control_tv_side">remote control</string>
     <string name="feat_setting_remote_control_tv_side_description">allow smartphones to control your TV</string>
     <string name="feat_setting_subscribe_for_tv">Add to TV</string>
@@ -277,9 +261,6 @@
     <string name="feat_setting_hide_password">Hide password</string>
     <string name="feat_setting_warning_xtream_takes_much_more_time">it may take much more time</string>
     <string name="feat_setting_back_home">back home</string>
-    <string name="feat_setting_always_replay">always show replay button</string>
-    <string name="feat_setting_player_panel">player panel</string>
-    <string name="feat_setting_player_panel_description">swipe up the player to expand it in portrait mode</string>
     <string name="feat_setting_cache">cache while playing</string>
     <string name="feat_setting_cache_description">this option may prevent normal playback</string>
     <string name="feat_setting_clear_cache">clear cache</string>
@@ -289,7 +270,6 @@
         but grouping will be disabled at the same time
     </string>
     <string name="feat_setting_source_code">source code</string>
-    <string name="feat_setting_compact_dimension">compact dimension</string>
     <string name="feat_setting_placeholder_epg_title">EPG name</string>
     <string name="feat_setting_error_empty_epg_title">epg name is empty</string>
     <string name="feat_setting_error_empty_epg">epg link is empty</string>
@@ -315,4 +295,30 @@
     <string name="feat_setting_section_video">Video</string>
     <string name="feat_setting_section_player">Player</string>
     <string name="feat_setting_section_playlists">Playlists</string>
+    <string name="feat_setting_update_all">Update everything</string>
+    <string name="feat_setting_update_all_description">Channels, movies, series and programme guide of all playlists</string>
+    <string name="feat_setting_update_all_cancel">Cancel the update</string>
+    <string name="feat_setting_update_all_progress">%1$d of %2$d: %3$s</string>
+    <string name="feat_setting_update_all_succeeded">Everything is up to date</string>
+    <string name="feat_setting_update_all_failed">Could not update %1$d of %2$d. Tap to try again.</string>
+    <string name="feat_setting_playlist_kind_live">Live channels</string>
+    <string name="feat_setting_playlist_kind_series">Series</string>
+    <string name="feat_setting_playlist_kind_movies">Movies</string>
+    <string name="feat_setting_playlist_kind_guide">Programme guide</string>
+    <string name="feat_setting_menu_playlists_description">Add, rename, update or remove playlists</string>
+    <string name="feat_setting_menu_appearance_description">Theme, colors and picture size</string>
+    <string name="feat_setting_menu_playback_description">What happens when a video ends and when a playlist is updated</string>
+    <string name="feat_setting_menu_codecs_description">Support for more video formats</string>
+    <string name="feat_setting_system_setting_description">Opens the Android settings of this app</string>
+    <string name="feat_setting_app_update_description">Looks for a new version of the app</string>
+    <string name="feat_setting_repeat_when_ended">Play again when it ends</string>
+    <string name="feat_setting_repeat_when_ended_description">Reopens channels that stop by themselves, and starts videos over</string>
+    <plurals name="feat_setting_playlist_series_count">
+        <item quantity="one">%1$d series</item>
+        <item quantity="other">%1$d series</item>
+    </plurals>
+    <plurals name="feat_setting_playlist_movie_count">
+        <item quantity="one">%1$d movie</item>
+        <item quantity="other">%1$d movies</item>
+    </plurals>
 </resources>

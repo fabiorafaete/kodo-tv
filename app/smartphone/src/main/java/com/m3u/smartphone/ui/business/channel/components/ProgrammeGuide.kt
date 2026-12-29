@@ -62,8 +62,6 @@ import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.zIndex
 import androidx.constraintlayout.compose.ConstraintLayout
 import androidx.paging.compose.LazyPagingItems
-import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
-import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProgrammeRange
 import com.m3u.data.database.model.ProgrammeRange.Companion.HOUR_LENGTH
@@ -318,7 +316,6 @@ private fun ProgrammeCell(
 ) {
     val currentOnPressed by rememberUpdatedState(onPressed)
     val spacing = LocalSpacing.current
-    val clockMode by preferenceOf(PreferencesKeys.CLOCK_MODE)
     val formatLocale = LocalConfiguration.current.locales[0]
 
     val content = @Composable {
@@ -335,8 +332,8 @@ private fun ProgrammeCell(
                 .toLocalDateTime(TimeZone.currentSystemDefault())
                 .toEOrSh()
             Text(
-                text = "${start.formatEOrSh(clockMode, locale = formatLocale)} - ${
-                    end.formatEOrSh(clockMode, locale = formatLocale)
+                text = "${start.formatEOrSh(use12HourFormat = false, locale = formatLocale)} - ${
+                    end.formatEOrSh(use12HourFormat = false, locale = formatLocale)
                 }",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -423,18 +420,17 @@ private fun CurrentTimelineCell(
 ) {
     val spacing = LocalSpacing.current
 
-    val twelveHourClock by preferenceOf(PreferencesKeys.CLOCK_MODE)
     val formatLocale = LocalConfiguration.current.locales[0]
 
     val color = MaterialTheme.colorScheme.error
     val contentColor = MaterialTheme.colorScheme.onError
     val currentMilliseconds by rememberUpdatedState(milliseconds)
-    val time = remember(currentMilliseconds, twelveHourClock, formatLocale) {
+    val time = remember(currentMilliseconds, formatLocale) {
         Instant
             .fromEpochMilliseconds(currentMilliseconds)
             .toLocalDateTime(TimeZone.currentSystemDefault())
             .formatEOrSh(
-                twelveHourClock = twelveHourClock,
+                twelveHourClock = false,
                 ignoreSeconds = false,
                 locale = formatLocale,
             )
