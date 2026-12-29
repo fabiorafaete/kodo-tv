@@ -458,26 +458,18 @@ interface ChannelDao {
     @Query("UPDATE streams SET seen = :target WHERE id = :id")
     suspend fun updateSeen(id: Int, target: Long)
 
+    /** In the order of the list on the screen: next is the one below. */
     @Query(
         """
-            WITH TargetChannel AS (
-                SELECT *
-                FROM streams
-                WHERE id = :channelId
-                AND playlist_url = :playlistUrl
-                AND `group` = :category
-            )
             SELECT
-                (SELECT id FROM streams
+                (SELECT MIN(id) FROM streams
                  WHERE playlist_url = :playlistUrl
                    AND `group` = :category
-                   AND title < (SELECT title FROM TargetChannel)
-                   ORDER BY title DESC LIMIT 1) AS next_id,
-                (SELECT id FROM streams
+                   AND id > :channelId) AS next_id,
+                (SELECT MAX(id) FROM streams
                  WHERE playlist_url = :playlistUrl
                    AND `group` = :category
-                   AND title > (SELECT title FROM TargetChannel)
-                   ORDER BY title ASC LIMIT 1) AS prev_id
+                   AND id < :channelId) AS prev_id
         """
     )
     fun observeAdjacentChannels(

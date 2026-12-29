@@ -11,7 +11,7 @@
             android:name="com.m3u.data.update.AppUpdateReceiver"
             android:exported="false" />
         <service
-            android:name="com.m3u.data.tv.mode.TvModeService"
+            android:name="com.m3u.data.tv.cast.TvCastService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
     </application>

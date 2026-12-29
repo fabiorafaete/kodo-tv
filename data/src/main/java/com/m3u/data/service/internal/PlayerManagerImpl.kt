@@ -60,6 +60,7 @@ import com.m3u.data.api.ProviderOkhttpClient
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.copyXtreamEpisode
+import com.m3u.data.database.model.type
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.database.model.copyXtreamSeries
 import com.m3u.data.repository.channel.ChannelRepository
@@ -72,6 +73,16 @@ import com.m3u.data.repository.provider.SubscriptionProviderRepository
 import com.m3u.data.service.ERROR_CODE_KEEPS_ENDING
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.PlayerManager
+import com.m3u.data.database.model.DataSource as PlaylistSource
+import com.m3u.data.service.ERROR_CODE_PHONE_ONLY
+import com.m3u.data.service.ERROR_CODE_TV_NOT_FETCHED
+import com.m3u.data.service.ERROR_CODE_TV_NOT_PLAYED
+import com.m3u.data.service.ERROR_CODE_TV_UNAVAILABLE
+import com.m3u.data.service.Neighbours
+import com.m3u.data.tv.cast.TvCast
+import com.m3u.data.tv.cast.TvEvent
+import com.m3u.data.tv.cast.TvPlayer
+import com.m3u.data.tv.cast.TvVideo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
@@ -87,6 +98,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -117,6 +131,7 @@ class PlayerManagerImpl @Inject constructor(
     private val subscriptionProviderRepository: SubscriptionProviderRepository,
     private val cache: Cache,
     private val settings: Settings,
+    private val tvCast: TvCast,
     publisher: Publisher,
 ) : PlayerManager, MediaSession.Callback {
     private val timber = Timber.tag("PlayerManagerImpl")
@@ -132,7 +147,7 @@ class PlayerManagerImpl @Inject constructor(
 
     private val continueWatchingCondition = ContinueWatchingCondition.getInstance<Player>()
 
-    override val player = MutableStateFlow<ExoPlayer?>(null)
+    override val player = MutableStateFlow<Player?>(null)
     override val size = MutableStateFlow(Rect())
 
     private val mediaCommand = MutableStateFlow<MediaCommand?>(null)
@@ -193,6 +208,26 @@ class PlayerManagerImpl @Inject constructor(
     override val playbackException = MutableStateFlow<PlaybackException?>(null)
     override val isPlaying = MutableStateFlow(false)
     override val isReconnecting = MutableStateFlow(false)
+    private val episodes = EpisodeLists(playlistRepository::readEpisodesOrThrow)
+
+    override val neighbours: StateFlow<Neighbours> = mediaCommand
+        .flatMapLatest { command ->
+            flow {
+                emit(Neighbours())
+                if (command != null) emit(neighboursOf(command))
+            }
+                .catch { timber.w(it, "neighbours unavailable") }
+        }
+        .stateIn(
+            scope = ioCoroutineScope,
+            initialValue = Neighbours(),
+            started = SharingStarted.WhileSubscribed(5_000L)
+        )
+
+    /** What the TV shows, and what its remote's "next" leads to. */
+    private var onTv: TvItem? = null
+    private var nextOnTv: TvItem? = null
+    private var isScreenVisible = false
     private val liveReconnectPolicy = LiveReconnectPolicy()
     private val quickEndingPolicy = QuickEndingPolicy()
     private var readyGeneration: Long? = null
@@ -228,6 +263,23 @@ class PlayerManagerImpl @Inject constructor(
                         playbackPosition.value = playing.currentPosition
                     }
                 }
+        }
+        mainCoroutineScope.launch {
+            tvCast.session.drop(1).collect { changeScreen(isTv = it != null) }
+        }
+        mainCoroutineScope.launch {
+            // Asking for episodes takes a while, and must not hold what the TV says next.
+            tvCast.events.collect { event ->
+                launch {
+                    try {
+                        onTvEvent(event)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        timber.w(e, "could not answer the TV")
+                    }
+                }
+            }
         }
     }
 
@@ -273,6 +325,10 @@ class PlayerManagerImpl @Inject constructor(
                 ?.copyXtreamEpisode(command.episode)
         }
         if (!providerSessionState.isCurrent(generation)) return
+        if (channel != null && tvCast.session.value != null) {
+            playOnTv(generation, command, channel)
+            return
+        }
         if (channel != null) {
             channel.playlistUrl.providerAccountIdOrNull()?.let { accountId ->
                 providerSessionCloseQueue.awaitDrained(accountId)
@@ -539,7 +595,194 @@ class PlayerManagerImpl @Inject constructor(
         }
     }
 
+    /** The TV was connected, disconnected or changed: what was playing goes on there from the same place. */
+    private suspend fun changeScreen(isTv: Boolean) {
+        val command = mediaCommand.value ?: return
+        val current = player.value
+        val channelUrl = chain.url
+        if (current != null && channelUrl.isNotEmpty() && continueWatchingCondition.isStoringSupported(current)) {
+            setCwPosition(
+                channelUrl,
+                if (isNearEnd(current.currentPosition, current.duration)) -1L else current.currentPosition,
+            )
+        }
+        if (mediaCommand.value != command) return
+        if (isTv || isScreenVisible) {
+            runCatching { play(command) }
+                .onFailure { timber.w(it, "could not go on after changing screens") }
+        } else {
+            releaseFromPhone()
+        }
+    }
+
+    private suspend fun playOnTv(generation: Long, command: MediaCommand, channel: Channel) {
+        val item = tvItemOf(command, channel)
+        if (item == null) {
+            providerSessionState.runIfCurrent(generation) {
+                playbackException.value = PlaybackException("Only for the phone", null, ERROR_CODE_PHONE_ONLY)
+            }
+            return
+        }
+        withContext(Dispatchers.Main) {
+            providerSessionState.runIfCurrent(generation) {
+                tvCast.load(item.video)
+                followTv(generation, item)
+            }
+        }
+        cwPosition.emit(-1L)
+        ioCoroutineScope.launch { runCatching { channelRepository.reportPlayed(channel.id) } }
+    }
+
+    /** @return null when only this phone can open the channel. */
+    private suspend fun tvItemOf(command: MediaCommand, channel: Channel): TvItem? {
+        val isOnlyForPhone = !channel.url.startsWith("http", ignoreCase = true) ||
+            !channel.licenseType.isNullOrEmpty() ||
+            channel.playlistUrl.providerAccountIdOrNull() != null
+        if (isOnlyForPhone) return null
+        val playlist = playlistRepository.get(channel.playlistUrl)
+        val isLive = playlist?.source == PlaylistSource.Xtream && playlist.type == PlaylistSource.Xtream.TYPE_LIVE
+        val id = when (command) {
+            is MediaCommand.Common -> "${command.channelId}"
+            is MediaCommand.XtreamEpisode -> "${command.channelId}/${command.episode.id}"
+        }
+        return TvItem(
+            command = command,
+            channelUrl = channel.url,
+            video = TvVideo(
+                id = id,
+                title = channel.title,
+                url = channel.url.substringBefore('|'),
+                userAgent = getUserAgent(channel.url, playlist),
+                live = isLive,
+                resumeMs = if (isLive) 0L else getCwPosition(channel.url).coerceAtLeast(0L),
+                goesOn = command is MediaCommand.XtreamEpisode,
+            ),
+        )
+    }
+
+    private suspend fun tvItemOf(command: MediaCommand): TvItem? {
+        val channel = channelRepository.get(command.channelId) ?: return null
+        return tvItemOf(
+            command = command,
+            channel = when (command) {
+                is MediaCommand.Common -> channel
+                is MediaCommand.XtreamEpisode -> channel.copyXtreamEpisode(command.episode)
+            },
+        )
+    }
+
+    private fun followTv(generation: Long, item: TvItem) {
+        synchronized(playerLifecycleLock) {
+            val listener = createPlayerListener(generation)
+            val tvPlayer = TvPlayer(tvCast, item.video, mainCoroutineScope)
+            tvPlayer.addListener(listener)
+            chain = MimetypeChain.Remembered(item.channelUrl, "")
+            onTv = item
+            nextOnTv = null
+            activePlayerListener = listener
+            activePlayerGeneration = generation
+            player.value = tvPlayer
+            handlePlaybackStateChanged(generation, tvPlayer.playbackState)
+            handleIsPlayingChanged(generation, tvPlayer.isPlaying)
+        }
+    }
+
+    private suspend fun onTvEvent(event: TvEvent) {
+        val item = onTv ?: return
+        when (event.kind) {
+            TvEvent.WANTS_NEXT -> if (event.id == item.video.id) {
+                // Without an answer the TV asks again later.
+                val neighbours = runCatching { neighboursOf(item.command) }.getOrNull() ?: return
+                val next = neighbours.next?.let { tvItemOf(it) }
+                if (onTv !== item) return
+                nextOnTv = next
+                tvCast.setNext(item.video.id, next?.video)
+            }
+
+            TvEvent.WANTS_PREVIOUS -> if (event.id == item.video.id) {
+                val previous = runCatching { neighboursOf(item.command) }.getOrNull()?.previous ?: return
+                if (onTv === item) play(previous)
+            }
+
+            TvEvent.MOVED -> playbackLifecycleMutex.withLock {
+                val next = nextOnTv?.takeIf { it.video.id == event.to } ?: return
+                val generation = activePlayerGeneration ?: return
+                if (onTv?.video?.id != event.from) return
+                // A choice made on the phone meanwhile wins.
+                val moved = providerSessionState.beginGenerationIfCurrent(generation) ?: return
+                releasePlayer()
+                mediaCommand.value = next.command
+                followTv(moved.value, next)
+                ioCoroutineScope.launch {
+                    runCatching { channelRepository.reportPlayed(next.command.channelId) }
+                    if (event.ended) finish(item)
+                }
+            }
+
+            TvEvent.ENDED -> if (event.id == item.video.id) (player.value as? TvPlayer)?.end()
+
+            TvEvent.TROUBLE -> playbackException.value = PlaybackException(
+                event.message,
+                null,
+                when (event.message) {
+                    "not_played" -> ERROR_CODE_TV_NOT_PLAYED
+                    "not_fetched" -> ERROR_CODE_TV_NOT_FETCHED
+                    else -> ERROR_CODE_TV_UNAVAILABLE
+                },
+            )
+        }
+    }
+
+    private suspend fun finish(item: TvItem) {
+        setCwPosition(item.channelUrl, -1L)
+        storeEpisodeProgress(item.command, finished = true)
+    }
+
+    /** After an episode comes the next one. The TV waits on the last picture meanwhile. */
+    private suspend fun goOnAfter(item: TvItem) {
+        val next = if (item.command is MediaCommand.XtreamEpisode) {
+            runCatching { neighboursOf(item.command) }.getOrNull()?.next
+        } else {
+            null
+        }
+        if (next != null && onTv === item) play(next)
+        finish(item)
+    }
+
+    private suspend fun neighboursOf(command: MediaCommand): Neighbours {
+        val channel = channelRepository.get(command.channelId) ?: return Neighbours()
+        return when (command) {
+            is MediaCommand.Common -> channelRepository
+                .observeAdjacentChannels(channel.id, channel.playlistUrl, channel.category)
+                .first()
+                .let { adjacent ->
+                    Neighbours(
+                        previous = adjacent.prevId?.let { MediaCommand.Common(it) },
+                        next = adjacent.nextId?.let { MediaCommand.Common(it) },
+                    )
+                }
+
+            is MediaCommand.XtreamEpisode -> {
+                val around = episodes.around(channel, command.episode)
+                Neighbours(
+                    previous = around.first?.let { MediaCommand.XtreamEpisode(channel.id, it) },
+                    next = around.second?.let { MediaCommand.XtreamEpisode(channel.id, it) },
+                )
+            }
+        }
+    }
+
+    override fun onScreenVisible(isVisible: Boolean) {
+        isScreenVisible = isVisible
+        if (tvCast.session.value == null) pauseOrContinue(isVisible)
+    }
+
     override fun release() {
+        isScreenVisible = false
+        if (tvCast.session.value == null) releaseFromPhone()
+    }
+
+    private fun releaseFromPhone() {
         timber.d("release")
         val generation = providerSessionState.beginGeneration()
         playbackStateEvent.value = PlaybackStateEvent(
@@ -574,6 +817,8 @@ class PlayerManagerImpl @Inject constructor(
             }
             activePlayerListener = null
             activePlayerGeneration = null
+            onTv = null
+            nextOnTv = null
             player.value = null
         }
     }
@@ -684,11 +929,11 @@ class PlayerManagerImpl @Inject constructor(
         mediaSourceFactory: MediaSource.Factory,
         mediaSource: MediaSource,
         mediaExtractor: MediaExtractorCompat,
-    ): ExoPlayer? {
-        var result: ExoPlayer? = null
+    ): Player? {
+        var result: Player? = null
         providerSessionState.runIfCurrent(generation) {
             synchronized(playerLifecycleLock) {
-                val preparedPlayer = player.value ?: run {
+                val preparedPlayer = player.value as? ExoPlayer ?: run {
                     val listener = createPlayerListener(generation)
                     createPlayer(
                         mediaSourceFactory = mediaSourceFactory,
@@ -939,10 +1184,12 @@ class PlayerManagerImpl @Inject constructor(
     ) {
         providerSessionState.runIfCurrent(generation) {
             this.isPlaying.value = isPlaying
+            // The TV may bring back by itself what had failed.
+            if (isPlaying && player.value is TvPlayer) playbackException.value = null
         }
     }
 
-    private fun playerForGeneration(generation: Long): ExoPlayer? =
+    private fun playerForGeneration(generation: Long): Player? =
         synchronized(playerLifecycleLock) {
             player.value.takeIf { activePlayerGeneration == generation }
         }
@@ -1100,16 +1347,15 @@ class PlayerManagerImpl @Inject constructor(
             setCurrentEpisode(series, command.episode)
             return true
         }
-        val episodes = try {
-            playlistRepository.readEpisodesOrThrow(series)
+        val next = try {
+            episodes.around(series, command.episode).second
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             timber.w(e, "Episodes unavailable")
             return false
         }
-        val index = episodes.indexOfFirst { it.id == command.episode.id }
-        setCurrentEpisode(series, if (index < 0) null else episodes.getOrNull(index + 1))
+        setCurrentEpisode(series, next)
         return true
     }
 
@@ -1141,6 +1387,13 @@ class PlayerManagerImpl @Inject constructor(
 
     private suspend fun onPlaybackEnded(generation: Long) {
         if (!providerSessionState.isCurrent(generation)) return
+        onTv?.let { item ->
+            // On its own: the next video changes the state that called this.
+            mainCoroutineScope.launch {
+                runCatching { goOnAfter(item) }.onFailure { timber.w(it, "could not go on") }
+            }
+            return
+        }
         val channelUrl = chain.url
         if (
             settings[PreferencesKeys.RECONNECT_MODE] == ReconnectMode.RECONNECT &&
@@ -1323,6 +1576,12 @@ class PlayerManagerImpl @Inject constructor(
 fun VideoSize.toRect(): Rect {
     return Rect(0, 0, width, height)
 }
+
+private class TvItem(
+    val command: MediaCommand,
+    val channelUrl: String,
+    val video: TvVideo,
+)
 
 private data class PlaybackStateEvent(
     val generation: Long,

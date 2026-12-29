@@ -310,9 +310,7 @@
 -dontwarn sun.security.x509.X509CertImpl
 -dontwarn sun.security.x509.X509CertInfo
 
-# mmupnp
 -dontwarn org.slf4j.impl.StaticLoggerBinder
-
 -dontwarn com.github.luben.zstd.ZstdInputStreamNoFinalizer
 -dontwarn com.github.luben.zstd.util.Native
 -dontwarn com.sun.nio.file.SensitivityWatchEventModifier

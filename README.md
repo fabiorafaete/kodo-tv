@@ -10,8 +10,9 @@ other languages.
 - Connects to Emby and Jellyfin servers.
 - Live channels, movies and series, with categories and one search for everything.
 - Programme guide (EPG), favourites and resuming where you left off.
-- **Use on TV**: opens the app on a TV of the same Wi-Fi, driven by the TV's own remote. How it opens
-  depends on the brand: see [TV compatibility](docs/tv-compatibility.md).
+- **Play on TV**: sends the video to a TV of the same Wi-Fi, which also obeys its own remote. See
+  [TV compatibility](docs/tv-compatibility.md).
+- Search by voice.
 - Tells you when there is a new version and updates from inside the app.
 - Backup and restore of lists and channels.
 
@@ -32,9 +33,9 @@ The APK ends up in `app/smartphone/build/outputs/apk/debug/`.
 | --- | --- |
 | `app/smartphone` | Phone and tablet interface |
 | `business` | State and rules of each screen |
-| `data` | Database, lists, network, playback, TV mode and updates |
+| `data` | Database, lists, network, playback, casting and updates |
 | `core` | Shared components |
-| `rust` | Local server behind the TV mode |
+| `rust` | Casting, sync and the local server of the phone's player |
 | `extension` | Extension API ([documentation](docs/extensions/README.md)) |
 | `i18n` | Texts and translations |
 

@@ -35,5 +35,4 @@ dependencies {
     ksp(libs.androidx.hilt.compiler)
     implementation(libs.androidx.hilt.work)
 
-    implementation(libs.net.mm2d.mmupnp.mmupnp)
 }

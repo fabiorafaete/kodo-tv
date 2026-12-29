@@ -7,7 +7,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -36,15 +37,19 @@ const WARM: Duration = Duration::from_secs(5 * 60);
 const BLINK: Duration = Duration::from_secs(4);
 /// Some providers accept a request at once and only send the video a good while later.
 const FIRST_BYTE: Duration = Duration::from_secs(30);
+/// Others only answer once the previous connection is closed, which takes as long as the rest of its video.
+const IN_LINE: Duration = Duration::from_secs(1);
 /// Shorter than what the phone holds, so a reconnection goes unnoticed.
 const STALL: Duration = Duration::from_secs(8);
 const LIVE_STALL: Duration = Duration::from_secs(10);
 const TRIES: u32 = 5;
+/// The longest wait between two turns, in tenths of a second.
+const TURN: u32 = 8;
 /// Without internet the TV waits this long, instead of hearing that the video was cut.
 const OUTAGE: Duration = Duration::from_secs(60);
 const STARVED: Duration = Duration::from_secs(60);
 /// A channel is brought back for as long as the TV is on it, but not forever.
-const OFF_AIR: Duration = Duration::from_secs(10 * 60);
+const OFF_AIR: Duration = Duration::from_secs(if cfg!(test) { 20 } else { 10 * 60 });
 /// How long what was read stays after the TV closes a request, in case the next one can use it.
 const LINGER: Duration = Duration::from_secs(3);
 /// The TV may first ask the person to allow it.
@@ -69,6 +74,23 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Counts a request of the TV for as long as it is being answered.
+struct Asking<'a>(&'a AtomicUsize);
+
+impl<'a> Asking<'a> {
+    fn new(source: &'a Source) -> Self {
+        source.asking.fetch_add(1, Ordering::AcqRel);
+        source.whole.store(false, Ordering::Release);
+        Asking(&source.asking)
+    }
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Who asks the provider, how it has been answering, and the connections open with it.
 struct Source {
     headers: HeaderMap,
@@ -77,6 +99,10 @@ struct Source {
     failed_at: Mutex<Option<Instant>>,
     /// Since when nothing comes, although it is being asked for.
     out: Mutex<Option<Instant>>,
+    /// The requests of the TV being answered.
+    asking: AtomicUsize,
+    /// The last request of the TV got all that it asked for.
+    whole: AtomicBool,
     halted: AtomicBool,
     reading: Mutex<Vec<Weak<Feed>>>,
     /// What was read and waits for the TV to ask, numbered by the order it came.
@@ -101,6 +127,8 @@ impl Source {
             arrived: AtomicBool::new(false),
             failed_at: Mutex::new(None),
             out: Mutex::new(None),
+            asking: AtomicUsize::new(0),
+            whole: AtomicBool::new(false),
             halted: AtomicBool::new(false),
             reading: Mutex::default(),
             parked: Mutex::default(),
@@ -127,7 +155,15 @@ impl Source {
     }
 
     fn dry(&self) -> bool {
-        lock(&self.out).is_some()
+        lock(&self.out).is_some() && self.is_asked()
+    }
+
+    fn is_fed(&self) -> bool {
+        lock(&self.out).is_none() && (self.is_asked() || self.whole.load(Ordering::Acquire))
+    }
+
+    fn is_asked(&self) -> bool {
+        self.asking.load(Ordering::Acquire) > 0
     }
 
     fn cool(&self) {
@@ -141,6 +177,10 @@ impl Source {
 
     fn starved(&self) -> bool {
         lock(&self.failed_at).is_some_and(|t| t.elapsed() < STARVED)
+    }
+
+    fn failed_after(&self, moment: Instant) -> bool {
+        lock(&self.failed_at).is_some_and(|t| t > moment)
     }
 
     fn is_halted(&self) -> bool {
@@ -387,10 +427,34 @@ async fn fill(core: Arc<Core>, source: Arc<Source>, pieces: Arc<Vec<Piece>>, mut
         let until = piece.start + piece.size;
         let response = match open.take() {
             Some(r) => Ok(r),
-            None => source.open(&piece.url, Some((at - piece.start, Some(piece.size - 1)))).await,
+            None => {
+                let mut opening = pin!(source.open(&piece.url, Some((at - piece.start, Some(piece.size - 1)))));
+                match tokio::time::timeout(IN_LINE, &mut opening).await {
+                    Ok(answer) => answer,
+                    Err(_) => {
+                        source.keep_latest(1);
+                        opening.await
+                    }
+                }
+            }
         };
         if let Ok(mut r) = response {
             let mut wait = FIRST_BYTE;
+            if let Ok(first) = tokio::time::timeout(IN_LINE, r.chunk()).await {
+                let Ok(Some(mut chunk)) = first else {
+                    if !patience.failed(&source, OUTAGE).await {
+                        return;
+                    }
+                    continue;
+                };
+                chunk.truncate((until - at) as usize);
+                at += chunk.len() as u64;
+                core.push(chunk);
+                patience.worked(&source);
+                wait = STALL;
+            } else {
+                source.keep_latest(1);
+            }
             while at < until {
                 let Ok(Ok(Some(mut chunk))) = tokio::time::timeout(wait, r.chunk()).await else { break };
                 chunk.truncate((until - at) as usize);
@@ -434,11 +498,20 @@ impl TvFile for SiteFile {
     fn starved(&self) -> bool {
         self.source.starved()
     }
+    fn failed_after(&self, moment: Instant) -> bool {
+        self.source.failed_after(moment)
+    }
     fn halt(&self) {
         self.source.halt();
     }
     fn dry(&self) -> bool {
         self.source.dry()
+    }
+    fn is_asked(&self) -> bool {
+        self.source.is_asked()
+    }
+    fn is_fed(&self) -> bool {
+        self.source.is_fed()
     }
     fn cool(&self) {
         self.source.cool();
@@ -452,6 +525,7 @@ impl TvFile for SiteFile {
     }
 
     fn write(&self, from: u64, to: u64, out: &mut dyn Write) -> io::Result<()> {
+        let _asking = Asking::new(&self.source);
         let head = self.head.len() as u64;
         if from < head {
             out.write_all(&self.head[from as usize..to.min(head) as usize])?;
@@ -477,9 +551,13 @@ impl TvFile for SiteFile {
                     }
                     _ if self.source.is_halted() => return hold(out),
                     // Its connection went to another request of the TV, which is already served.
-                    Next::Over if feed.was_stopped() && taken < TRIES => {
-                        // The TV may keep more requests open than the provider allows: they take turns.
-                        std::thread::sleep(Duration::from_millis(100) * taken);
+                    Next::Over if feed.was_stopped() && fed.elapsed() < OUTAGE => {
+                        // The TV may keep more requests open than the provider allows: they take turns,
+                        // and in an outage none of them gets anything for a while.
+                        if let Err(e) = out.flush() {
+                            return Err(e);
+                        }
+                        std::thread::sleep(Duration::from_millis(100) * taken.min(TURN));
                         taken += 1;
                         feed = self.read_from(at);
                     }
@@ -500,6 +578,7 @@ impl TvFile for SiteFile {
             }
             sent?;
         }
+        self.source.whole.store(true, Ordering::Release);
         if watched(from, to, self.size) {
             self.delivered.store(true, Ordering::Release);
         }
@@ -514,6 +593,7 @@ pub struct LiveFile {
     list: bool,
     packets: bool,
     mime: String,
+    off: AtomicBool,
 }
 
 impl LiveFile {
@@ -640,17 +720,30 @@ impl TvFile for LiveFile {
     fn starved(&self) -> bool {
         self.source.starved()
     }
+    fn failed_after(&self, moment: Instant) -> bool {
+        self.source.failed_after(moment)
+    }
     fn halt(&self) {
         self.source.halt();
     }
+    fn went_off(&self) -> bool {
+        self.off.load(Ordering::Acquire)
+    }
     fn dry(&self) -> bool {
         self.source.dry()
+    }
+    fn is_asked(&self) -> bool {
+        self.source.is_asked()
+    }
+    fn is_fed(&self) -> bool {
+        self.source.is_fed()
     }
     fn cool(&self) {
         self.source.cool();
     }
 
     fn write(&self, _from: u64, _to: u64, out: &mut dyn Write) -> io::Result<()> {
+        let _asking = Asking::new(&self.source);
         let feed = self.source.claim_any().unwrap_or_else(|| self.tune(None));
         self.source.add(&feed, 1);
         let mut at = feed.first();
@@ -676,7 +769,12 @@ impl TvFile for LiveFile {
                     out.write_all(&silence())?;
                 }
                 Next::Wait => out.flush()?,
-                Next::Over => return Err(fail("off the air")),
+                Next::Over => {
+                    if !feed.was_stopped() {
+                        self.off.store(true, Ordering::Release);
+                    }
+                    return Err(fail("off the air"));
+                }
             }
         }
     }
@@ -749,7 +847,7 @@ async fn open_video(video: &Video, accepted: &str) -> io::Result<Opened> {
     let mime = mime_for(kind, accepted);
     let size = total(&r).or_else(|| length(&r)).filter(|n| *n > 0 && !video.live);
     let Some(size) = size else {
-        let live = LiveFile { url: video.url.clone(), source: source.clone(), list: false, packets: kind == "ts", mime };
+        let live = LiveFile { url: video.url.clone(), source: source.clone(), list: false, packets: kind == "ts", mime, off: AtomicBool::new(false) };
         let feed = live.tune(Some((r, first)));
         source.add(&feed, 1);
         source.park(feed, FIRST_LINGER);
@@ -872,8 +970,20 @@ impl TvFile for LaterFile {
     fn starved(&self) -> bool {
         self.opened.get().is_some_and(|f| f.starved())
     }
+    fn failed_after(&self, moment: Instant) -> bool {
+        self.opened.get().is_some_and(|f| f.failed_after(moment))
+    }
+    fn went_off(&self) -> bool {
+        self.opened.get().is_some_and(|f| f.went_off())
+    }
     fn dry(&self) -> bool {
         self.opened.get().is_some_and(|f| f.dry())
+    }
+    fn is_asked(&self) -> bool {
+        self.opened.get().is_none_or(|f| f.is_asked())
+    }
+    fn is_fed(&self) -> bool {
+        self.opened.get().is_some_and(|f| f.is_fed())
     }
     fn finished(&self) -> bool {
         self.opened.get().is_some_and(|f| f.finished())
@@ -910,7 +1020,7 @@ async fn open_list(url: &str, source: Arc<Source>, accepted: &str) -> io::Result
         if sound.is_some() || list.start.is_some() {
             return Err(fail("channel of another kind"));
         }
-        let live = LiveFile { url: video, source: source.clone(), list: true, packets: true, mime: mime_for("ts", accepted) };
+        let live = LiveFile { url: video, source: source.clone(), list: true, packets: true, mime: mime_for("ts", accepted), off: AtomicBool::new(false) };
         let feed = live.tune(None);
         source.add(&feed, 1);
         source.park(feed, FIRST_LINGER);

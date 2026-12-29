@@ -16,9 +16,7 @@ import androidx.paging.cachedIn
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkQuery
-import com.m3u.core.foundation.util.coroutine.flatmapCombined
 import com.m3u.core.foundation.wrapper.Sort
-import com.m3u.data.database.model.AdjacentChannels
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
@@ -30,21 +28,20 @@ import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.programme.ProgrammeRepository
 import com.m3u.data.service.MediaCommand
+import com.m3u.data.service.Neighbours
 import com.m3u.data.service.PlayerManager
-import com.m3u.data.tv.mode.TvModeManager
 import com.m3u.data.service.PlayerTrack
 import com.m3u.data.service.currentTracks
 import com.m3u.data.service.tracks
+import com.m3u.data.tv.cast.TvCast
+import com.m3u.data.tv.cast.TvSession
 import com.m3u.data.worker.ProgrammeReminder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -52,12 +49,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import net.mm2d.upnp.Device
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 @HiltViewModel
@@ -68,7 +63,7 @@ class ChannelViewModel @Inject constructor(
     private val audioManager: AudioManager,
     private val programmeRepository: ProgrammeRepository,
     private val workManager: WorkManager,
-    private val tvMode: TvModeManager,
+    private val tvCast: TvCast,
 ) : ViewModel() {
 
     /**
@@ -105,29 +100,26 @@ class ChannelViewModel @Inject constructor(
             }
         )
     }
-    val volume = _volume.asStateFlow()
+
+    /** The TV the picture is on, if any. */
+    val tv: StateFlow<TvSession?> = tvCast.session
+
+    /** Of whatever is playing: the TV or the phone. */
+    val volume: StateFlow<Float> = combine(
+        _volume,
+        tvCast.session,
+        tvCast.report,
+    ) { phone, tv, report -> if (tv == null) phone else report.volume / 100f }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = _volume.value
+        )
 
     val channel: StateFlow<Channel?> = playerManager.channel
     val playlist: StateFlow<Playlist?> = playerManager.playlist
 
-    val adjacentChannels: StateFlow<AdjacentChannels?> = flatmapCombined(
-        playlist,
-        channel
-    ) { playlist, channel ->
-        playlist ?: return@flatmapCombined flowOf(null)
-        channel ?: return@flatmapCombined flowOf(null)
-        channelRepository.observeAdjacentChannels(
-            channelId = channel.id,
-            playlistUrl = playlist.url,
-            category = channel.category
-        )
-    }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = null
-        )
-
+    val neighbours: StateFlow<Neighbours> = playerManager.neighbours
 
     val isSeriesPlaylist: Flow<Boolean> = playlist.map { it?.isSeries ?: false }
 
@@ -181,55 +173,6 @@ class ChannelViewModel @Inject constructor(
             initialValue = PlayerState()
         )
 
-    private val _isDevicesVisible: MutableStateFlow<Boolean> = MutableStateFlow(false)
-
-    // show searching devices dialog or not
-    val isDevicesVisible = _isDevicesVisible.asStateFlow()
-
-    private val dlnaController = DlnaController()
-
-    // searched screencast devices
-    val devices: StateFlow<List<Device>> = dlnaController.devices
-    // searching or not
-    val searching: StateFlow<Boolean> = dlnaController.searching
-
-    private var dlnaSearchJob: Job? = null
-    private var castTo: Device? = null
-
-    fun openDlnaDevices() {
-        if (channel.value?.url == Channel.URL_DYNAMIC) return
-        dlnaSearchJob?.cancel()
-        dlnaSearchJob = viewModelScope.launch {
-            delay(800.milliseconds)
-            if (!_isDevicesVisible.value) return@launch
-            dlnaController.startSearch()
-        }
-        _isDevicesVisible.value = true
-    }
-
-    fun closeDlnaDevices() {
-        runCatching {
-            dlnaSearchJob?.cancel()
-            dlnaSearchJob = null
-            _isDevicesVisible.value = false
-            dlnaController.stopSearch()
-        }
-    }
-
-    fun connectDlnaDevice(device: Device) {
-        val channel = channel.value ?: return
-        if (channel.url == Channel.URL_DYNAMIC) return
-        // The TV plays it from here on; many accounts only allow one stream at a time.
-        castTo = device
-        playerManager.player.value?.stop()
-        dlnaController.play(device, channel)
-    }
-
-    fun disconnectDlnaDevice(device: Device) {
-        castTo = null
-        dlnaController.stop(device)
-    }
-
     fun onFavorite() {
         viewModelScope.launch {
             val id = channel.value?.id ?: return@launch
@@ -238,6 +181,10 @@ class ChannelViewModel @Inject constructor(
     }
 
     fun onVolume(target: Float) {
+        if (tvCast.session.value != null) {
+            tvCast.setVolume(target)
+            return
+        }
         _volume.update { target }
         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         audioManager.setStreamVolume(
@@ -245,47 +192,24 @@ class ChannelViewModel @Inject constructor(
             (target * maxVolume).roundToInt(),
             AudioManager.FLAG_VIBRATE
         )
-
-//        controlPoint?.setVolume((target * 100).roundToInt(), null)
     }
 
-    fun getPreviousChannel() {
-        viewModelScope.launch {
-            val previousChannelId = adjacentChannels.value?.prevId
-            if (adjacentChannels.value != null && previousChannelId != null) {
-                playerManager.play(MediaCommand.Common(previousChannelId))
-            }
-        }
+    fun getPreviousChannel() = play(neighbours.value.previous)
+
+    fun getNextChannel() = play(neighbours.value.next)
+
+    private fun play(command: MediaCommand?) {
+        command ?: return
+        viewModelScope.launch { playerManager.play(command) }
     }
 
-    fun getNextChannel() {
-        viewModelScope.launch {
-            val nextChannelId = adjacentChannels.value?.nextId
-            if (adjacentChannels.value != null && nextChannelId != null) {
-                playerManager.play(MediaCommand.Common(nextChannelId))
-            }
-        }
-    }
+    fun disconnectTv() = tvCast.disconnect()
 
     fun destroy() {
-        runCatching {
-            dlnaSearchJob?.cancel()
-            dlnaSearchJob = null
-            dlnaController.stopSearch()
-
-            playerManager.release()
-        }
+        runCatching { playerManager.release() }
     }
 
-    /** Coming back to the player must not take the account's stream away from the TV. */
-    fun continueUnlessOnTv() {
-        val isOnTv = castTo != null || tvMode.session.value?.connectedHost != null
-        if (!isOnTv) playerManager.pauseOrContinue(true)
-    }
-
-    fun pauseOrContinue(isContinued: Boolean) {
-        playerManager.pauseOrContinue(isContinued)
-    }
+    fun onScreenVisible(isVisible: Boolean) = playerManager.onScreenVisible(isVisible)
 
     val programmeReminderIds: StateFlow<List<Int>> = workManager.getWorkInfosFlow(
         WorkQuery.fromStates(

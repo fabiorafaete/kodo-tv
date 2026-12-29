@@ -69,6 +69,8 @@ struct Site {
     cut_live: Arc<AtomicUsize>,
     /// The channels accept the connection and send nothing.
     mute: Arc<AtomicBool>,
+    /// Takes a second connection, and leaves it waiting until the first one closes.
+    in_line: Arc<AtomicBool>,
 }
 
 /// One connection of the account, for as long as it is open.
@@ -120,6 +122,8 @@ impl Site {
         let (allowed, open) = (Arc::new(AtomicUsize::new(2)), Arc::new(AtomicUsize::new(0)));
         let (cut_live, mute) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
         let (slow, most, now, cut, quiet) = (slow_ms.clone(), allowed.clone(), open.clone(), cut_live.clone(), mute.clone());
+        let in_line = Arc::new(AtomicBool::new(false));
+        let (line, turns) = (in_line.clone(), Arc::new(AtomicUsize::new(0)));
         let born = Instant::now();
         let address = serve(closed.clone(), move |ask, client| {
             if d.load(Ordering::Acquire) {
@@ -132,6 +136,17 @@ impl Site {
             if !ask.path.contains("ep1") {
                 std::thread::sleep(Duration::from_millis(slow.load(Ordering::Acquire)));
             }
+            let _turn = if line.load(Ordering::Acquire) && ask.path.starts_with("/movie/") {
+                while turns.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                    if gone(client) {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Some(Seat(turns.clone()))
+            } else {
+                None
+            };
             let single = most.load(Ordering::Acquire) == 1;
             let _seat = if ask.path.contains("/u/p/") {
                 let seat = Seat(now.clone());
@@ -217,7 +232,7 @@ impl Site {
             }
             reply(client, "206 Partial Content", sent, &format!("Content-Range: bytes {from}-{}/{}\r\n", to - 1, content.len()), part.len())
         });
-        Site { address, video, cuts, busy, down, closed, slow_ms, allowed, open, cut_live, mute }
+        Site { address, video, cuts, busy, down, closed, slow_ms, allowed, open, cut_live, mute, in_line }
     }
 }
 
@@ -225,6 +240,7 @@ struct Screen {
     state: &'static str,
     base: i64,
     since: Instant,
+    frozen: bool,
     address: String,
     title: String,
     mime: String,
@@ -261,7 +277,7 @@ impl Tv {
             samsung,
             queue,
             screen: Mutex::new(Screen {
-                state: "NO_MEDIA_PRESENT", base: 0, since: Instant::now(), address: String::new(), title: String::new(), mime: String::new(),
+                state: "NO_MEDIA_PRESENT", base: 0, since: Instant::now(), frozen: false, address: String::new(), title: String::new(), mime: String::new(),
                 length_ms: LENGTH_MS, queued: None, received: None, packets: Vec::new(), pictures: 0, volume: "20".into(), orders: Vec::new(),
             }),
             exits: AtomicUsize::new(0),
@@ -315,10 +331,10 @@ impl Tv {
     }
 
     fn at(s: &Screen) -> i64 {
-        (s.base + if s.state == "PLAYING" { s.since.elapsed().as_millis() as i64 } else { 0 }).min(s.length_ms)
+        (s.base + if s.state == "PLAYING" && !s.frozen { s.since.elapsed().as_millis() as i64 } else { 0 }).min(s.length_ms)
     }
     fn become_(s: &mut Screen, state: &'static str, at: i64) {
-        (s.state, s.base, s.since) = (state, at, Instant::now());
+        (s.state, s.base, s.since, s.frozen) = (state, at, Instant::now(), false);
     }
     fn position(&self) -> i64 {
         Self::at(&self.screen.lock().unwrap())
@@ -335,6 +351,13 @@ impl Tv {
         let mut s = self.screen.lock().unwrap();
         let at = if state == "STOPPED" { 0 } else { Self::at(&s) };
         Self::become_(&mut s, state, at);
+    }
+    /// The Wi-Fi goes away: the TV keeps the picture and goes on waiting for what will never come.
+    fn lose_wifi(&self) {
+        self.off.store(true, Ordering::Release);
+        self.opened.fetch_add(1, Ordering::AcqRel);
+        let mut s = self.screen.lock().unwrap();
+        (s.base, s.since, s.frozen) = (Self::at(&s), Instant::now(), true);
     }
     fn orders(&self, name: &str) -> usize {
         self.screen.lock().unwrap().orders.iter().filter(|o| *o == name).count()
@@ -435,6 +458,10 @@ impl Tv {
         std::thread::spawn(move || {
             if me.download(turn, &address, &mime).is_none() && me.samsung && me.opened.load(Ordering::Acquire) == turn {
                 let mut s = me.screen.lock().unwrap();
+                // To a TV, a broadcast that is over is a video like any other: the queue goes on.
+                if mime == "video/mp2t" && me.next(&mut s) {
+                    return;
+                }
                 let what = format!("(cut {})", s.title);
                 s.orders.push(what);
                 me.leave(&mut s);
@@ -607,6 +634,7 @@ impl Bench {
             headers: HashMap::from([("Referer".to_string(), REFERER.to_string())]),
             live: path.starts_with("live/"),
             resume_ms: self.resume.get(id).copied().unwrap_or(0),
+            goes_on: !path.starts_with("live/") && !id.starts_with("film"),
         }
     }
 
@@ -632,7 +660,7 @@ impl Bench {
                 Event::WantsNext { id } => self.cast.set_next(id, self.after(id)),
                 Event::Ended { id } => {
                     self.seen.lock().unwrap().push(e.clone());
-                    if let Some(next) = self.after(id) {
+                    if let Some(next) = self.after(id).filter(|v| v.goes_on) {
                         self.cast.load(next, 0, true);
                     }
                 }
@@ -1073,6 +1101,24 @@ fn next_previous_and_the_end_never_leave_the_video() {
     assert_eq!((b.tv.exits(), b.tv.orders("Stop")), (0, 0), "the TV left the video");
 }
 
+/// The provider only answers a skip once the previous request is closed, and the TV leaves it open.
+#[test]
+fn a_skip_does_not_wait_for_the_rest_of_the_video() {
+    let b = Bench::new(true, true, &[]);
+    b.site.in_line.store(true, Ordering::Release);
+    b.watch("ep1", 0);
+    let address = url::Url::parse(&b.tv.screen.lock().unwrap().address).unwrap();
+    let mut old = TcpStream::connect((address.host_str().unwrap(), address.port().unwrap())).unwrap();
+    old.write_all(format!("GET {} HTTP/1.1\r\nHost: tv\r\nRange: bytes=0-\r\n\r\n", address.path()).as_bytes()).unwrap();
+    b.pass(1_000);
+    for minutes in [12, 3, 20] {
+        let asked = Instant::now();
+        b.tv.remote_seek(minutes * 60_000, &b.site.video);
+        assert!(asked.elapsed() < Duration::from_secs(4), "{:?}", asked.elapsed());
+    }
+    assert_eq!(b.tv.exits(), 0);
+}
+
 /// Everything the remote does, with an account that allows a single connection.
 #[test]
 fn the_remote_does_everything_with_a_single_connection() {
@@ -1163,6 +1209,74 @@ fn a_channel_that_drops_stays_on_the_tv() {
     assert_eq!(b.tv.exits(), 0);
 }
 
+/// The TV still says that it is playing, but the request it waits for is gone.
+#[test]
+fn the_wifi_goes_away_and_the_tv_does_not_notice() {
+    let b = Bench::single(true, true, &["channel1", "channel2"]);
+    for (id, from, away) in [("channel1", 0, 3_000), ("b1", 600_000, 12_000), ("channel1", 0, 25_000)] {
+        b.watch(id, from);
+        b.pass(6_000);
+        b.site.down.store(true, Ordering::Release);
+        b.tv.lose_wifi();
+        b.pass(away);
+        b.tv.off.store(false, Ordering::Release);
+        b.site.down.store(false, Ordering::Release);
+        b.wait("come back", 25, |r| on(r, id) && !b.tv.screen.lock().unwrap().frozen && b.tv.state() == "PLAYING");
+        assert_eq!(b.title(), format!("Series & <{id}>"));
+        if from > 0 {
+            assert!((598_000..625_000).contains(&b.tv.position()), "{}", b.tv.position());
+        }
+    }
+    assert_eq!((b.tv.exits(), b.events()), (0, vec![]));
+}
+
+/// The Wi-Fi goes away while the TV opens the next video, or one chosen on the phone.
+#[test]
+fn the_wifi_goes_away_while_the_tv_opens_a_video() {
+    let b = Bench::single(true, true, &["film1", "film2"]);
+    for by_remote in [true, false] {
+        b.watch("film1", 0);
+        b.wait("have the next in the queue", 15, |_| b.tv.screen.lock().unwrap().queued.is_some());
+        b.site.slow_ms.store(3_000, Ordering::Release);
+        if by_remote {
+            assert!(b.tv.press_next());
+            b.wait("notice", 5, |r| r.video_id == "film2");
+        } else {
+            b.cast.load(b.episode("film2"), 0, true);
+            b.wait("begin to open", 10, |_| b.title() == "Series & <film2>" && b.tv.state() == "TRANSITIONING");
+        }
+        b.tv.lose_wifi();
+        b.pass(4_000);
+        b.site.slow_ms.store(0, Ordering::Release);
+        b.tv.off.store(false, Ordering::Release);
+        b.wait("come back to the new one", 14, |r| on(r, "film2") && b.tv.state() == "PLAYING");
+        assert_eq!(b.title(), "Series & <film2>");
+    }
+    assert_eq!(b.tv.exits(), 0);
+}
+
+/// Soon after an outage, "next" on the remote is still an order of the person.
+#[test]
+fn next_on_the_remote_counts_after_an_outage() {
+    let b = Bench::single(true, true, &["film1", "film2", "film3"]);
+    b.watch("film1", 0);
+    for next in ["film2", "film3"] {
+        if next == "film2" {
+            b.wait("have the next in the queue", 15, |_| b.tv.screen.lock().unwrap().queued.is_some());
+        }
+        b.tv.off.store(true, Ordering::Release);
+        b.pass(3_000);
+        b.tv.off.store(false, Ordering::Release);
+        b.pass(5_000);
+        b.wait("have the next in the queue", 15, |_| b.tv.screen.lock().unwrap().queued.is_some());
+        assert!(b.tv.press_next());
+        b.wait("skip", 15, |r| on(r, next) && b.tv.state() == "PLAYING");
+        b.pass(4_000);
+        assert_eq!(b.title(), format!("Series & <{next}>"));
+    }
+    assert_eq!((b.tv.exits(), b.tv.orders("SetAVTransportURI")), (0, 1), "nothing was sent again");
+}
+
 /// A, then B over it, then an outage in which the TV gives up: B comes back, whatever A and B are.
 #[test]
 fn an_outage_always_returns_to_what_was_on() {
@@ -1202,6 +1316,82 @@ fn an_outage_always_returns_to_what_was_on() {
 
 fn continue_down(b: &Bench) {
     b.pass(4_000);
+}
+
+/// Only episodes go on by themselves. The remote's "next" still works on a film.
+#[test]
+fn a_film_ends_without_going_to_another() {
+    let b = Bench::single(true, true, &["film1", "film2", "film3"]);
+    b.watch("film1", 0);
+    b.wait("have the next in the queue", 15, |_| b.tv.screen.lock().unwrap().queued.is_some());
+    assert!(b.tv.press_next());
+    b.wait("skip", 15, |r| on(r, "film2") && b.tv.state() == "PLAYING");
+    b.wait("have the next in the queue", 15, |_| b.tv.screen.lock().unwrap().queued.is_some());
+    b.tv.jump(LENGTH_MS - 12_000);
+    b.wait("empty the queue", 6, |_| b.tv.screen.lock().unwrap().queued.is_none());
+    b.wait("end", 20, |_| b.events().last() == Some(&Event::Ended { id: "film2".into() }));
+    b.pass(3_000);
+    assert_eq!(b.title(), "Series & <film2>");
+    assert_eq!((b.tv.state(), b.tv.exits()), ("PAUSED_PLAYBACK", 0));
+}
+
+/// The TV goes to the queue before anyone can stop it.
+#[test]
+fn a_film_that_ends_at_once_does_not_start_another() {
+    let b = Bench::single(true, true, &["film1", "film2"]);
+    b.watch("film1", 0);
+    b.wait("have the next in the queue", 15, |_| b.tv.screen.lock().unwrap().queued.is_some());
+    b.tv.jump(LENGTH_MS - 5_000);
+    b.pass(1_200);
+    b.tv.jump(LENGTH_MS);
+    b.wait("end", 10, |_| b.events().last() == Some(&Event::Ended { id: "film1".into() }));
+    b.pass(3_000);
+    let r = b.look();
+    assert_eq!((r.video_id.as_str(), r.playing, r.connected), ("film1", false, true));
+    assert_ne!(b.tv.state(), "PLAYING");
+}
+
+/// A channel that goes off the air for good does not turn into the next one.
+#[test]
+fn a_channel_never_becomes_another_by_itself() {
+    let b = Bench::single(true, true, &["channel1", "channel2"]);
+    b.watch("channel1", 0);
+    b.wait("have the next in the queue", 15, |_| b.tv.screen.lock().unwrap().queued.is_some());
+    b.site.down.store(true, Ordering::Release);
+    b.pass(24_000);
+    assert_eq!(b.look().video_id, "channel1");
+    b.site.down.store(false, Ordering::Release);
+    b.wait("come back", 30, |r| on(r, "channel1") && b.tv.state() == "PLAYING");
+    b.sees("the same channel", 200);
+    assert!(b.tv.screen.lock().unwrap().packets.iter().all(|c| *c == b'1'), "another channel");
+    assert!(!b.events().iter().any(|e| matches!(e, Event::Moved { .. })), "{:?}", b.events());
+}
+
+/// Some TVs leave old requests open while they send new ones, and an outage may come right then.
+#[test]
+fn several_requests_of_one_film_all_survive_an_outage() {
+    let b = Bench::single(true, true, &[]);
+    b.watch("b1", 0);
+    let address = url::Url::parse(&b.tv.screen.lock().unwrap().address).unwrap();
+    let ask = |from: usize| {
+        let address = address.clone();
+        std::thread::spawn(move || {
+            let mut socket = TcpStream::connect((address.host_str().unwrap(), address.port().unwrap())).unwrap();
+            let range = format!("GET {} HTTP/1.1\r\nHost: tv\r\nRange: bytes={from}-{}\r\n\r\n", address.path(), from + 299_999);
+            socket.write_all(range.as_bytes()).unwrap();
+            let mut input = BufReader::new(socket);
+            assert!(lan::line(&mut input).unwrap().contains(" 206 "));
+            lan::headers_of(&mut input).unwrap();
+            input.read_exact(&mut vec![0; 300_000])
+        })
+    };
+    b.site.down.store(true, Ordering::Release);
+    let asked: Vec<_> = [1_000_000, 1_500_000, 2_000_000].map(ask).into();
+    b.pass(4_000);
+    b.site.down.store(false, Ordering::Release);
+    for one in asked {
+        one.join().unwrap().expect("a request was cut");
+    }
 }
 
 /// A person going through the list as fast as the buttons allow, with everything going wrong meanwhile.

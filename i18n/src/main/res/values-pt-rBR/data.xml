@@ -20,8 +20,8 @@
     <string name="data_worker_subscription_content_programme_progress">%d programas baixados</string>
     <string name="data_worker_programme_reminder_notification_channel_name">Lembretes de programação</string>
     <string name="data_worker_programme_reminder_notification_channel_description">Avisa sobre os próximos programas</string>
-    <string name="data_tv_mode_stop">Desligar modo TV</string>
-    <string name="data_tv_mode_channel">Modo TV</string>
-    <string name="data_tv_mode_notification_title">Kodo TV está na TV</string>
-    <string name="data_tv_mode_notification_text">O celular está enviando a imagem. Mantenha-o no Wi-Fi.</string>
+    <string name="data_tv_disconnect">Desconectar da TV</string>
+    <string name="data_tv_channel">Reprodução na TV</string>
+    <string name="data_tv_notification_title">Conectado a %1$s</string>
+    <string name="data_tv_notification_text">O celular está enviando o vídeo. Mantenha-o no Wi-Fi.</string>
 </resources>

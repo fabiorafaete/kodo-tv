@@ -42,7 +42,15 @@ interface PlayerManager {
         applyContinueWatching: Boolean = true
     )
     suspend fun replay()
+
+    /** Ends what plays on the phone. What is on the TV goes on: only disconnecting ends that. */
     fun release()
+
+    /** Pauses and goes on with the player's screen. The TV does not depend on it. */
+    fun onScreenVisible(isVisible: Boolean)
+
+    /** What comes before and after: the episodes of a series, or what shares the category. */
+    val neighbours: StateFlow<Neighbours>
     fun clearCache()
     fun pauseOrContinue(value: Boolean)
     fun updateSpeed(race: Float)
@@ -61,6 +69,12 @@ interface PlayerManager {
     suspend fun reloadThumbnail(channelUrl: String): Uri?
     suspend fun syncThumbnail(channelUrl: String): Uri?
 }
+
+@Immutable
+data class Neighbours(
+    val previous: MediaCommand? = null,
+    val next: MediaCommand? = null,
+)
 
 @Immutable
 data class PlayerTrack(
@@ -128,3 +142,11 @@ val PlayerManager.currentTracks: Flow<Map<@C.TrackType Int, PlayerTrack?>>
 
 /** The stream ends moments after it starts, every time: providers do this with channels off the air. */
 const val ERROR_CODE_KEEPS_ENDING = PlaybackException.CUSTOM_ERROR_CODE_BASE + 1
+
+/** On the TV, which stays connected after any of these. */
+const val ERROR_CODE_TV_UNAVAILABLE = PlaybackException.CUSTOM_ERROR_CODE_BASE + 2
+const val ERROR_CODE_TV_NOT_PLAYED = PlaybackException.CUSTOM_ERROR_CODE_BASE + 3
+const val ERROR_CODE_TV_NOT_FETCHED = PlaybackException.CUSTOM_ERROR_CODE_BASE + 4
+
+/** Its provider opens the video for this phone alone. */
+const val ERROR_CODE_PHONE_ONLY = PlaybackException.CUSTOM_ERROR_CODE_BASE + 5

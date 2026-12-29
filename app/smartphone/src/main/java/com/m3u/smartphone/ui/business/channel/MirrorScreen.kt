@@ -62,10 +62,12 @@ internal class MirrorScreen(
         hide()
     }
 
-    fun update(state: PlayerState) {
-        this.state = state
+    /** @param isOnTv a TV plays the video by itself, so there is no picture to mirror. */
+    fun update(state: PlayerState, isOnTv: Boolean) {
+        this.state = if (isOnTv) PlayerState() else state
+        if (isOnTv) hide()
         refresh()
-        presentation?.render(state)
+        presentation?.render(this.state)
     }
 
     fun leave() {

@@ -5,7 +5,7 @@ use std::io::{self, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::dlna::{FEATURES, LIVE_FEATURES};
 use super::lan::{self, fail};
@@ -49,8 +49,23 @@ pub trait TvFile: Send + Sync {
     fn starved(&self) -> bool {
         false
     }
+    fn failed_after(&self, _moment: Instant) -> bool {
+        false
+    }
+    /// A channel that ended by itself, and not because the TV went elsewhere.
+    fn went_off(&self) -> bool {
+        false
+    }
     /// The provider is failing right now.
     fn dry(&self) -> bool {
+        false
+    }
+    /// The TV has a request open.
+    fn is_asked(&self) -> bool {
+        true
+    }
+    /// The TV is getting the video, or already has all that it asked for.
+    fn is_fed(&self) -> bool {
         false
     }
     /// Everything already came, so the account is free.

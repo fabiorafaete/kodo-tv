@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +26,7 @@ import com.m3u.smartphone.ui.material.components.Background
 import com.m3u.smartphone.ui.material.model.LocalHazeState
 import dagger.hilt.android.AndroidEntryPoint
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -37,6 +39,8 @@ class PlayerActivity : ComponentActivity() {
     private val mirror by lazy { MirrorScreen(this, onLost = ::pauseWithoutMirror) }
 
     companion object {
+        private const val VOLUME_KEY_STEP = 0.03f
+
         // FIXME: the property is worked only when activity has one instance at most.
         var isInPipMode: Boolean = false
             private set
@@ -72,7 +76,8 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            viewModel.playerState.collect(mirror::update)
+            combine(viewModel.playerState, viewModel.tv, ::Pair)
+                .collect { (state, tv) -> mirror.update(state, isOnTv = tv != null) }
         }
         addOnPictureInPictureModeChangedListener {
             isInPipMode = it.isInPictureInPictureMode
@@ -138,13 +143,13 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.continueUnlessOnTv()
+        viewModel.onScreenVisible(true)
     }
 
     override fun onPause() {
         super.onPause()
         if (!isInPictureInPictureMode && !isMirroringWithScreenOff()) {
-            viewModel.pauseOrContinue(false)
+            viewModel.onScreenVisible(false)
         }
     }
 
@@ -155,8 +160,22 @@ class PlayerActivity : ComponentActivity() {
     /** The mirroring ended behind a dark screen: the sound must not move to the phone. */
     private fun pauseWithoutMirror() {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isInPictureInPictureMode) {
-            viewModel.pauseOrContinue(false)
+            viewModel.onScreenVisible(false)
         }
+    }
+
+    /** The phone's volume buttons belong to whatever is playing. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val step = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> VOLUME_KEY_STEP
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -VOLUME_KEY_STEP
+            else -> 0f
+        }
+        if (step == 0f || viewModel.tv.value == null) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            viewModel.onVolume((viewModel.volume.value + step).coerceIn(0f, 1f))
+        }
+        return true
     }
 
     override fun onDestroy() {

@@ -30,6 +30,8 @@ const LOST_ASK: Duration = Duration::from_secs(3);
 const HOLD_MS: i64 = 2_500;
 /// The next video starts coming in the last minutes of this one.
 const AHEAD_MS: i64 = 3 * 60_000;
+/// What the remote's "next" leads to leaves the queue this long before a film ends, as TVs go to it alone.
+const UNQUEUE_MS: i64 = 15_000;
 /// Before this the internet belongs to the video that is starting.
 /// The place in the queue is taken this long after the video starts.
 const QUEUE_AFTER: Duration = Duration::from_secs(3);
@@ -51,6 +53,10 @@ const MAX_OVER: usize = 20;
 /// A picture that stands still for this long, with the provider delivering, is sent to the TV again.
 const STUCK: Duration = Duration::from_secs(45);
 const LIVE_STUCK: Duration = Duration::from_secs(20);
+/// When the Wi-Fi goes away, the TV may wait forever for a request that no longer exists.
+const FORGOTTEN: Duration = Duration::from_secs(8);
+/// The same, for a TV that was still opening the video when the Wi-Fi went away.
+const BACK: Duration = Duration::from_secs(4);
 const MAX_STRAYS: u32 = 3;
 pub const END_MS: i64 = 6_000;
 
@@ -73,6 +79,9 @@ pub struct Video {
     pub live: bool,
     /// Where the person had stopped.
     pub resume_ms: i64,
+    /// An episode, which gives way to the next one when it ends. After anything else the TV stays where
+    /// it is, and only the person goes to the next.
+    pub goes_on: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -696,8 +705,16 @@ impl Inner {
         let mut waited = Duration::ZERO;
         let mut opening = false;
         let mut stopped_for = Duration::ZERO;
+        let mut outage = Outage::default();
         loop {
             let st = link.status().ok();
+            if outage.left_it_waiting(st.as_ref()) {
+                let _one = self.sending.lock().unwrap_or_else(|e| e.into_inner());
+                if self.lock().turn == turn {
+                    let _ = link.load(&ready.sheet()).and_then(|()| link.play());
+                }
+                waited = Duration::ZERO;
+            }
             let old = !close && st.as_ref().is_some_and(|s| !shows(s, &ready.address));
             let doing = st.as_ref().map(|s| s.doing);
             if doing == Some(Doing::Playing) && !old {
@@ -752,6 +769,8 @@ impl Inner {
         let mut failed_at: Option<Instant> = None;
         let mut doubted = false;
         let mut still = Still::new();
+        // When the picture was last seen moving, with all of the video on its way.
+        let mut well_at = started;
         let mut restarted: Option<Instant> = None;
         loop {
             let rest = {
@@ -797,11 +816,23 @@ impl Inner {
             if !s.queued.is_empty() && !status.address.trim().is_empty() && shows(&status, &s.queued) && !shows(&status, &s.address) {
                 let at = s.position();
                 let finished = s.duration_ms > 0 && at >= s.duration_ms - END_MS;
-                if s.playing && !finished && (failed_at.is_some_and(|t| t.elapsed() < RECOVER) || ready.file.starved()) {
+                // Going well again, only the person could have changed it.
+                let failed = failed_at.is_some_and(|t| t > well_at && t.elapsed() < RECOVER)
+                    || ready.file.starved() && ready.file.failed_after(well_at)
+                    || ready.file.went_off();
+                if s.playing && !finished && failed {
                     s.left_in_queue = false;
                     drop(s);
                     self.load_again(turn, at, false, true);
                     return Ok(());
+                }
+                if !s.video.goes_on && !s.live && over(&s, &ready, started) {
+                    s.next = None;
+                    s.left_in_queue = false;
+                    s.forget_queued();
+                    drop(s);
+                    let _ = self.hush();
+                    return end(self.mine(turn)?);
                 }
                 drop(s);
                 match self.moved(turn, &status, &ready, started)? {
@@ -811,6 +842,7 @@ impl Inner {
                 started = Instant::now();
                 far_from_end = false;
                 still = Still::new();
+                well_at = started;
                 self.mine(turn)?.ask_next_at = started + QUEUE_AFTER;
                 continue;
             }
@@ -872,10 +904,18 @@ impl Inner {
                 }
             }
             let near_end = s.duration_ms > 0 && status.position_ms >= s.duration_ms - END_MS;
-            if still.is_stuck(&status, ready.file.dry() || near_end, if s.live { LIVE_STUCK } else { STUCK }) {
+            let limit = match s.live {
+                _ if network && !ready.file.is_asked() => FORGOTTEN,
+                true => LIVE_STUCK,
+                false => STUCK,
+            };
+            if still.is_stuck(&status, ready.file.dry() || near_end, limit) {
                 drop(s);
                 self.load_again(turn, status.position_ms, false, true);
                 return Ok(());
+            }
+            if ready.file.is_fed() && status.doing == Doing::Playing && still.since.elapsed() < OPENING {
+                well_at = asked;
             }
             let loading = status.doing == Doing::Loading;
             let shown = if loading && status.position_ms == 0 { s.said_ms } else { status.position_ms };
@@ -899,6 +939,16 @@ impl Inner {
                 }
                 s = self.mine(turn)?;
             }
+            if !s.video.goes_on && left <= UNQUEUE_MS {
+                s.stop_preparing();
+                if let Some(next) = s.next.take() {
+                    next.ready.file.halt();
+                }
+                s.forget_queued();
+                drop(s);
+                self.empty_queue();
+                continue;
+            }
             self.look_ahead(s, &ready, left);
         }
     }
@@ -906,8 +956,7 @@ impl Inner {
     fn moved(&self, turn: u64, status: &TvStatus, old: &Prepared, started: Instant) -> Result<Option<Prepared>, Stop> {
         let (next, at) = {
             let mut s = self.mine(turn)?;
-            let ended = s.duration_ms > 0 && s.position() >= s.duration_ms - END_MS
-                || s.duration_ms == 0 && old.file.delivered() && started.elapsed() > CALM;
+            let ended = over(&s, old, started);
             let Some(next) = s.next.take() else {
                 let at = s.position();
                 s.rest(at);
@@ -940,10 +989,16 @@ impl Inner {
         };
         let link = self.link();
         let mut waited = Duration::ZERO;
+        let mut outage = Outage::default();
         loop {
-            let doing = link.status().ok().map(|s| s.doing);
+            let status = link.status().ok();
+            let doing = status.as_ref().map(|s| s.doing);
             if doing == Some(Doing::Playing) {
                 break;
+            }
+            if outage.left_it_waiting(status.as_ref()) {
+                self.load_again(turn, at, false, true);
+                return Ok(None);
             }
             if doing == Some(Doing::Stopped) || next.ready.file.is_missing() || waited >= OPEN {
                 self.load_again(turn, at, false, false);
@@ -970,7 +1025,7 @@ impl Inner {
         if let Some(have) = &s.next {
             let file = have.ready.file.clone();
             // With a single connection, the next one waits until this video has come whole.
-            if near && !s.warm && (s.spare || current.file.finished()) {
+            if near && s.video.goes_on && !s.warm && (s.spare || current.file.finished()) {
                 s.warm = true;
                 file.warm();
             } else if !near && s.warm {
@@ -1043,6 +1098,29 @@ impl Inner {
     }
 }
 
+/// Whether the TV went on opening a video whose request was lost in an outage.
+#[derive(Default)]
+struct Outage {
+    happened: bool,
+    back: Option<Instant>,
+}
+
+impl Outage {
+    fn left_it_waiting(&mut self, status: Option<&TvStatus>) -> bool {
+        match status.map(|s| s.doing) {
+            None => (self.happened, self.back) = (true, None),
+            Some(Doing::Loading) if self.happened => {
+                if self.back.get_or_insert_with(Instant::now).elapsed() >= BACK {
+                    *self = Outage::default();
+                    return true;
+                }
+            }
+            Some(_) => {}
+        }
+        false
+    }
+}
+
 /// Whether the picture stands still although the video is arriving.
 struct Still {
     at_ms: i64,
@@ -1064,6 +1142,15 @@ impl Still {
             self.since = Instant::now();
         }
         self.since.elapsed() >= limit
+    }
+}
+
+/// Whether the video had reached its end when the TV left it.
+fn over(s: &State, file: &Prepared, started: Instant) -> bool {
+    if s.duration_ms > 0 {
+        s.position() >= s.duration_ms - END_MS
+    } else {
+        file.file.delivered() && started.elapsed() > CALM
     }
 }
 

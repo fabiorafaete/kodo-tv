@@ -197,7 +197,6 @@ dependencies {
     implementation(libs.androidx.media3.common.ktx)
     implementation(libs.airbnb.lottie.compose)
     implementation(libs.minabox)
-    implementation(libs.net.mm2d.mmupnp.mmupnp)
     implementation(libs.haze)
     implementation(libs.haze.materials)
     implementation(libs.backdrop)

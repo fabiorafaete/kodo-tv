@@ -95,7 +95,7 @@ import com.m3u.core.foundation.suggest.suggestAll
 import com.m3u.core.foundation.ui.composableOf
 import com.m3u.core.foundation.ui.thenIf
 import com.m3u.core.foundation.util.basic.isNotEmpty
-import com.m3u.data.database.model.AdjacentChannels
+import com.m3u.data.service.Neighbours
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.channel.components.Paddings
 import com.m3u.smartphone.ui.business.channel.components.PlayerMask
@@ -118,7 +118,7 @@ import kotlin.time.toDuration
 
 @Composable
 fun ChannelMask(
-    adjacentChannels: AdjacentChannels?,
+    neighbours: Neighbours,
     title: String,
     playlistTitle: String,
     playerState: PlayerState,
@@ -126,7 +126,6 @@ fun ChannelMask(
     maskState: MaskState,
     favourite: Boolean,
     isSeriesPlaylist: Boolean,
-    supportsDirectSharing: Boolean,
     isPanelExpanded: Boolean,
     useVertical: Boolean,
     hasTrack: Boolean,
@@ -136,7 +135,7 @@ fun ChannelMask(
     onSpeedStart: () -> Unit,
     onSpeedEnd: () -> Unit,
     onFavorite: () -> Unit,
-    openDlnaDevices: () -> Unit,
+    openTvs: () -> Unit,
     openChooseFormat: () -> Unit,
     openOrClosePanel: () -> Unit,
     onEnterPipMode: () -> Unit,
@@ -345,14 +344,12 @@ fun ChannelMask(
                     )
                 )
 
-                if (supportsDirectSharing) {
-                    MaskButton(
-                        state = maskState,
-                        icon = Icons.Rounded.Cast,
-                        onClick = openDlnaDevices,
-                        contentDescription = stringResource(string.feat_channel_tooltip_cast)
-                    )
-                }
+                MaskButton(
+                    state = maskState,
+                    icon = Icons.Rounded.Cast,
+                    onClick = openTvs,
+                    contentDescription = stringResource(string.feat_channel_tooltip_cast)
+                )
                 if (playerState.videoSize.isNotEmpty) {
                     MaskButton(
                         state = maskState,
@@ -371,7 +368,7 @@ fun ChannelMask(
                 )
                 Box(Modifier.size(48.dp)) {
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = !currentIsPanelExpanded && adjacentChannels?.prevId != null,
+                        visible = !currentIsPanelExpanded && neighbours.previous != null,
                         enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it / 6 }),
                         exit = fadeOut() + slideOutHorizontally(targetOffsetX = { -it / 6 }),
                         modifier = Modifier.fillMaxSize()
@@ -426,7 +423,7 @@ fun ChannelMask(
                 }
                 Box(Modifier.size(48.dp)) {
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = !currentIsPanelExpanded && adjacentChannels?.nextId != null,
+                        visible = !currentIsPanelExpanded && neighbours.next != null,
                         enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 6 }),
                         exit = fadeOut() + slideOutHorizontally(targetOffsetX = { it / 6 }),
                         modifier = Modifier.fillMaxSize()

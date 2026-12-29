@@ -1,1 +1,1 @@
-Kodo TV plays your own IPTV lists (M3U and Xtream), with live channels, movies and series, a programme guide, favourites and a TV mode. It works with screen readers. It ships no channels.
+Kodo TV plays your own IPTV lists (M3U and Xtream), with live channels, movies and series, a programme guide, favourites and playback on your TV. It works with screen readers. It ships no channels.

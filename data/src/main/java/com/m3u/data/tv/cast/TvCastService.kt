@@ -1,4 +1,4 @@
-package com.m3u.data.tv.mode
+package com.m3u.data.tv.cast
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -22,11 +22,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** Keeps the phone serving the TV with the screen off, and only while TV mode is on. */
+/** Keeps the phone serving the TV with the screen off, for as long as they are connected. */
 @AndroidEntryPoint
-class TvModeService : Service() {
+class TvCastService : Service() {
     @Inject
-    lateinit var tvMode: TvModeManager
+    lateinit var tvCast: TvCast
 
     @Inject
     lateinit var wifiManager: WifiManager
@@ -41,25 +41,27 @@ class TvModeService : Service() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KodoTV:tv-mode")
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KodoTV:tv")
             .apply {
                 setReferenceCounted(false)
-                @Suppress("WakelockTimeout") // Released with the service, which stops itself when idle.
+                @Suppress("WakelockTimeout") // Released with the service, which ends with the connection.
                 acquire()
             }
-        wifiLock = wifiManager.createWifiLock(wifiMode(), "KodoTV:tv-mode").apply {
+        wifiLock = wifiManager.createWifiLock(wifiMode(), "KodoTV:tv").apply {
             setReferenceCounted(false)
             acquire()
         }
         scope.launch {
-            tvMode.session.first { it == null }
+            tvCast.session.first { it == null }
             stopSelf()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) tvMode.stop()
-        // The session lives in memory: after the process dies there is nothing to resume.
+        if (intent?.action == ACTION_DISCONNECT) tvCast.disconnect()
+        // The name changes when another TV is chosen.
+        else getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+        // The connection lives in memory: after the process dies there is nothing to resume.
         return START_NOT_STICKY
     }
 
@@ -81,14 +83,14 @@ class TvModeService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                getString(string.data_tv_mode_channel),
+                getString(string.data_tv_channel),
                 NotificationManager.IMPORTANCE_LOW,
             )
         )
-        val stop = PendingIntent.getService(
+        val disconnect = PendingIntent.getService(
             this,
             0,
-            Intent(this, TvModeService::class.java).setAction(ACTION_STOP),
+            Intent(this, TvCastService::class.java).setAction(ACTION_DISCONNECT),
             PendingIntent.FLAG_IMMUTABLE,
         )
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
@@ -96,12 +98,14 @@ class TvModeService : Service() {
         }
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.round_tv_24)
-            .setContentTitle(getString(string.data_tv_mode_notification_title))
-            .setContentText(getString(string.data_tv_mode_notification_text))
+            .setContentTitle(
+                getString(string.data_tv_notification_title, tvCast.session.value?.device?.name.orEmpty())
+            )
+            .setContentText(getString(string.data_tv_notification_text))
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(
-                Notification.Action.Builder(null, getString(string.data_tv_mode_stop), stop).build()
+                Notification.Action.Builder(null, getString(string.data_tv_disconnect), disconnect).build()
             )
             .build()
     }
@@ -109,6 +113,6 @@ class TvModeService : Service() {
     private companion object {
         const val CHANNEL_ID = "tv-mode"
         const val NOTIFICATION_ID = 8765
-        const val ACTION_STOP = "com.m3u.data.tv.mode.STOP"
+        const val ACTION_DISCONNECT = "com.m3u.data.tv.cast.DISCONNECT"
     }
 }

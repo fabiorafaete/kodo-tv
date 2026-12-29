@@ -14,6 +14,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import com.m3u.data.service.ERROR_CODE_KEEPS_ENDING
+import com.m3u.data.service.ERROR_CODE_PHONE_ONLY
+import com.m3u.data.service.ERROR_CODE_TV_NOT_FETCHED
+import com.m3u.data.service.ERROR_CODE_TV_NOT_PLAYED
+import com.m3u.data.service.ERROR_CODE_TV_UNAVAILABLE
 import com.m3u.i18n.R.string
 import kotlin.time.Duration
 
@@ -31,6 +35,10 @@ internal object ChannelMaskUtils {
             string.feat_channel_playback_error_network
 
         ERROR_CODE_KEEPS_ENDING -> string.feat_channel_playback_error_off_air
+        ERROR_CODE_TV_UNAVAILABLE -> string.feat_channel_tv_unavailable
+        ERROR_CODE_TV_NOT_PLAYED -> string.feat_channel_tv_not_played
+        ERROR_CODE_TV_NOT_FETCHED -> string.feat_channel_tv_not_fetched
+        ERROR_CODE_PHONE_ONLY -> string.feat_channel_tv_phone_only
 
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
             val status = (e.cause as? InvalidResponseCodeException)?.responseCode

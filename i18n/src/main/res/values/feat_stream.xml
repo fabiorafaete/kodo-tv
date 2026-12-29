@@ -21,7 +21,6 @@
     <string name="feat_channel_track_type_text">Subtitles</string>
     <string name="feat_channel_track_type_other">Other</string>
     <string name="feat_channel_track_unknown">Unknown track</string>
-    <string name="feat_channel_dialog_dlna_devices">DLNA Devices</string>
     <string name="feat_channel_dialog_choose_tracks">Choose Tracks</string>
     <string name="feat_channel_open_in_external_app">open in external app</string>
     <string name="feat_channel_cw_position_title">Last played at %s</string>
@@ -51,4 +50,8 @@
     <string name="feat_channel_mirror_dark">Phone\'s screen darkened. The video goes on on the TV.</string>
     <string name="feat_channel_mirror_light">Light the screen up</string>
     <string name="feat_channel_mirror_notification_channel">Video on the TV through mirroring</string>
+    <string name="feat_channel_tv_unavailable">The provider did not open this video. The TV is still connected: try again or choose another.</string>
+    <string name="feat_channel_tv_not_played">The TV does not play this video. It is still connected: choose another.</string>
+    <string name="feat_channel_tv_not_fetched">The TV could not get the video from the phone. Check that both are on the same Wi-Fi.</string>
+    <string name="feat_channel_tv_phone_only">This channel only plays on the phone.</string>
 </resources>

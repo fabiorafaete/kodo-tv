@@ -1,8 +1,6 @@
 package com.m3u.data.nativebridge
 
-/**
- * JNI bridge to `libsmart_iptv_core.so` (Rust engine + local TV server).
- */
+/** JNI bridge to `libsmart_iptv_core.so`: local server for the phone's player, sync and casting. */
 object SmartIptvNative {
     @Volatile
     private var serverPort: Int = -1
@@ -11,15 +9,8 @@ object SmartIptvNative {
         System.loadLibrary("smart_iptv_core")
     }
 
-    external fun parseM3uJson(rawM3u: String): String
     external fun startLocalServer(preferredPort: Int): Int
     external fun getProxyUrl(originalUrl: String): String
-    external fun syncXtreamToFile(
-        baseUrl: String,
-        username: String,
-        password: String,
-        outputPath: String,
-    ): String
     external fun syncXtreamDeltaToFile(
         baseUrl: String,
         username: String,
@@ -27,17 +18,21 @@ object SmartIptvNative {
         manifestPath: String,
         outputPath: String,
     ): String
-    external fun updateContinueWatching(entryJson: String): String
 
-    /** Lets TVs holding [code] in, or nobody when it is empty. [sourceToken] is the media source path. */
-    external fun setTvAccess(code: String, sourceToken: String, localIp: String)
+    /** Takes a few seconds. @return `[{"name", "location"}]` */
+    external fun castFind(localIp: String): String
+    external fun castConnect(location: String, localIp: String): Boolean
+    external fun castDisconnect()
+    external fun castLoad(videoJson: String, fromMillis: Long)
 
-    /** @return the number of items loaded, or -1. An empty [path] clears the library. */
-    external fun loadTvLibrary(path: String): Int
+    /** What follows the video known as [after]; nothing when [videoJson] is empty. */
+    external fun castSetNext(after: String, videoJson: String)
+    external fun castSetPlaying(on: Boolean)
+    external fun castSeek(toMillis: Long)
+    external fun castSetVolume(volume: Int)
 
-    /** Blocks until something is done on the TV or the time is over. */
-    external fun nextTvEvent(timeoutMillis: Int): String?
-    external fun tvIdleSeconds(): Int
+    /** How the TV is and what happened since the last call; empty without a connection. */
+    external fun castReport(): String
 
     fun ensureServerStarted(preferredPort: Int = 8765): Int {
         if (serverPort > 0) return serverPort

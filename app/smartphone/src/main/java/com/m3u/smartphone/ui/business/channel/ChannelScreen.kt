@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -44,16 +45,16 @@ import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.util.basic.isNotEmpty
 import com.m3u.core.foundation.util.basic.title
-import com.m3u.data.database.model.AdjacentChannels
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
+import com.m3u.data.service.Neighbours
 import com.m3u.i18n.R.string
-import com.m3u.smartphone.ui.business.channel.components.DlnaDevicesBottomSheet
 import com.m3u.smartphone.ui.business.channel.components.FormatsBottomSheet
 import com.m3u.smartphone.ui.business.channel.components.Paddings
 import com.m3u.smartphone.ui.business.channel.components.MaskGestureValuePanel
 import com.m3u.smartphone.ui.business.channel.components.PlayerPanel
 import com.m3u.smartphone.ui.common.helper.LocalHelper
+import com.m3u.smartphone.ui.common.tv.TvSheet
 import com.m3u.smartphone.ui.common.helper.OnPipModeChanged
 import com.m3u.smartphone.ui.material.components.Player
 import com.m3u.smartphone.ui.material.components.PullPanelLayout
@@ -91,11 +92,9 @@ fun ChannelRoute(
 
     val playerState: PlayerState by viewModel.playerState.collectAsStateWithLifecycle()
     val channel by viewModel.channel.collectAsStateWithLifecycle()
-    val adjacentChannels by viewModel.adjacentChannels.collectAsStateWithLifecycle()
+    val neighbours by viewModel.neighbours.collectAsStateWithLifecycle()
+    val tv by viewModel.tv.collectAsStateWithLifecycle()
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
-    val devices by viewModel.devices.collectAsStateWithLifecycle()
-    val isDevicesVisible by viewModel.isDevicesVisible.collectAsStateWithLifecycle()
-    val searching by viewModel.searching.collectAsStateWithLifecycle()
 
     val tracks by viewModel.tracks.collectAsStateWithLifecycle(emptyMap())
     val selectedFormats by viewModel.currentTracks.collectAsStateWithLifecycle(emptyMap())
@@ -117,6 +116,7 @@ fun ChannelRoute(
     var isPipMode by remember { mutableStateOf(false) }
     var isAutoZappingMode by remember { mutableStateOf(true) }
     var choosing by remember { mutableStateOf(false) }
+    var choosingTv by rememberSaveable { mutableStateOf(false) }
 
     val useVertical = PullPanelLayoutDefaults.UseVertical
 
@@ -143,14 +143,12 @@ fun ChannelRoute(
                 }
             }
         }
-        onPauseOrDispose {
-            viewModel.closeDlnaDevices()
-        }
+        onPauseOrDispose { }
     }
 
     LaunchedEffect(zappingMode, playerState.videoSize) {
         val videoSize = playerState.videoSize
-        if (isAutoZappingMode && zappingMode && !isPipMode) {
+        if (isAutoZappingMode && zappingMode && !isPipMode && tv == null) {
             maskState.sleep()
             val rect = if (videoSize.isNotEmpty) videoSize
             else Rect(0, 0, 1920, 1080)
@@ -247,8 +245,9 @@ fun ChannelRoute(
         content = {
             ChannelPlayer(
                 isSeriesPlaylist = isSeriesPlaylist,
-                openDlnaDevices = {
-                    viewModel.openDlnaDevices()
+                openTvs = {
+                    choosingTv = true
+                    maskState.sleep()
                     pullPanelLayoutState.collapse()
                 },
                 openChooseFormat = {
@@ -268,9 +267,10 @@ fun ChannelRoute(
                 isMirrored = isMirrored,
                 onLeaveMirror = onLeaveMirror,
                 playlist = playlist,
-                adjacentChannels = adjacentChannels,
+                tvName = tv?.device?.name,
+                onDisconnectTv = viewModel::disconnectTv,
+                neighbours = neighbours,
                 channel = channel,
-                supportsDirectSharing = supportsDirectSharing,
                 hasTrack = tracks.isNotEmpty(),
                 isPanelExpanded = isPanelExpanded,
                 volume = volume,
@@ -296,25 +296,21 @@ fun ChannelRoute(
         modifier = modifier
     )
 
-    DlnaDevicesBottomSheet(
-        maskState = maskState,
-        searching = searching,
-        isDevicesVisible = isDevicesVisible && supportsDirectSharing,
-        devices = devices,
-        connectDlnaDevice = { viewModel.connectDlnaDevice(it) },
-        openInExternalPlayer = {
-            val channelUrl = channel
-                ?.url
-                ?.takeUnless { url -> url == Channel.URL_DYNAMIC }
-                ?: return@DlnaDevicesBottomSheet
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(channelUrl.toUri(), "video/*")
-                }.let { Intent.createChooser(it, openInExternalPlayerString.title()) }
-            )
-        },
-        onDismiss = { viewModel.closeDlnaDevices() }
-    )
+    if (choosingTv) {
+        TvSheet(
+            onDismissRequest = { choosingTv = false },
+            onOpenInAnotherApp = channel?.url?.takeIf { supportsDirectSharing }?.let { url ->
+                {
+                    context.startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_VIEW).setDataAndType(url.toUri(), "video/*"),
+                            openInExternalPlayerString.title(),
+                        )
+                    )
+                }
+            },
+        )
+    }
 
     FormatsBottomSheet(
         visible = choosing,
@@ -339,8 +335,9 @@ private fun ChannelPlayer(
     onLeaveMirror: () -> Unit,
     playlist: Playlist?,
     channel: Channel?,
-    supportsDirectSharing: Boolean,
-    adjacentChannels: AdjacentChannels?,
+    tvName: String?,
+    onDisconnectTv: () -> Unit,
+    neighbours: Neighbours,
     isSeriesPlaylist: Boolean,
     hasTrack: Boolean,
     isPanelExpanded: Boolean,
@@ -349,7 +346,7 @@ private fun ChannelPlayer(
     cwPosition: Long,
     onResetPlayback: () -> Unit,
     onFavorite: () -> Unit,
-    openDlnaDevices: () -> Unit,
+    openTvs: () -> Unit,
     openChooseFormat: () -> Unit,
     openOrClosePanel: () -> Unit,
     onVolume: (Float) -> Unit,
@@ -382,11 +379,11 @@ private fun ChannelPlayer(
     Box(modifier) {
         val state = rememberPlayerState(
             // A player draws on one screen only: while mirroring, that is the TV.
-            player = playerState.player.takeUnless { isMirrored },
+            player = playerState.player.takeUnless { isMirrored || tvName != null },
             clipMode = clipMode,
             // Paused, ended or casting: let the phone lock as usual.
-            keepScreenOn = playerState.isPlaying ||
-                playerState.playState == STATE_BUFFERING,
+            keepScreenOn = tvName == null &&
+                (playerState.isPlaying || playerState.playState == STATE_BUFFERING),
         )
         Player(
             state = state,
@@ -401,7 +398,7 @@ private fun ChannelPlayer(
             modifier = Modifier.align(Alignment.Center)
         )
         ChannelMask(
-            adjacentChannels = adjacentChannels,
+            neighbours = neighbours,
             title = title,
             playlistTitle = playlistTitle,
             playerState = playerState,
@@ -409,14 +406,13 @@ private fun ChannelPlayer(
             maskState = maskState,
             favourite = favourite,
             isSeriesPlaylist = isSeriesPlaylist,
-            supportsDirectSharing = supportsDirectSharing,
             useVertical = useVertical,
             hasTrack = hasTrack,
             cwPosition = cwPosition,
             onResetPlayback = onResetPlayback,
             isPanelExpanded = isPanelExpanded,
             onFavorite = onFavorite,
-            openDlnaDevices = openDlnaDevices,
+            openTvs = openTvs,
             openChooseFormat = openChooseFormat,
             openOrClosePanel = openOrClosePanel,
             onVolume = onVolume,
@@ -429,7 +425,13 @@ private fun ChannelPlayer(
             onPaddingsChanged = onPaddingsChanged
         )
 
-        if (isMirrored && !isPanelExpanded) {
+        if (tvName != null && !isPanelExpanded) {
+            TvControls(
+                tvName = tvName,
+                onDisconnect = onDisconnectTv,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        } else if (isMirrored && !isPanelExpanded) {
             MirrorControls(
                 useVertical = useVertical,
                 onLeaveMirror = onLeaveMirror,
@@ -445,9 +447,10 @@ private fun ChannelPlayer(
             )
         }
 
-        val hasStopped = playerState.playerError != null || playerState.playState == STATE_ENDED
+        val hasStopped = tvName != null ||
+            playerState.playerError != null || playerState.playState == STATE_ENDED
         LaunchedEffect(hasStopped) {
-            // The controls stay until something plays again: a black screen explains nothing.
+            // The controls stay until something plays here again: a black screen explains nothing.
             if (hasStopped) {
                 maskState.lock(STOPPED_LOCK)
             } else {

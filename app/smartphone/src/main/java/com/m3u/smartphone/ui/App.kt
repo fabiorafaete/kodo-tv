@@ -33,11 +33,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.ExpandedFullScreenSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -107,7 +111,9 @@ import com.m3u.smartphone.ui.business.playlist.components.ChannelGallery
 import com.m3u.smartphone.ui.common.AppNavHost
 import com.m3u.smartphone.ui.common.connect.RemoteControlSheet
 import com.m3u.smartphone.ui.common.update.AppUpdateBar
-import com.m3u.smartphone.ui.common.tv.TvModeSheet
+import com.m3u.smartphone.ui.common.rememberVoiceSearch
+import com.m3u.smartphone.ui.common.tv.TvBar
+import com.m3u.smartphone.ui.common.tv.TvSheet
 import com.m3u.smartphone.ui.common.connect.RemoteControlSheetValue
 import com.m3u.smartphone.ui.common.helper.LocalHelper
 import com.m3u.smartphone.ui.common.helper.Metadata
@@ -553,7 +559,11 @@ private fun AppContent(
     } else {
         MaterialTheme.typography.titleLarge
     }
-    var tvModeVisible by rememberSaveable { mutableStateOf(false) }
+    var tvVisible by rememberSaveable { mutableStateOf(false) }
+    val searchByVoice = rememberVoiceSearch { spoken ->
+        textFieldState.setTextAndPlaceCursorAtEnd(spoken)
+        coroutineScope.launch { searchBarState.animateToExpanded() }
+    }
     val inputField = @Composable {
         SearchBarDefaults.InputField(
             searchBarState = searchBarState,
@@ -581,20 +591,36 @@ private fun AppContent(
                 }
             },
             trailingIcon = {
-                if (searchBarState.currentValue == SearchBarValue.Collapsed) {
-                    IconButton(onClick = { tvModeVisible = true }) {
+                Row {
+                    if (textFieldState.text.isNotEmpty()) {
+                        IconButton(onClick = { textFieldState.clearText() }) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(string.ui_search_clear),
+                            )
+                        }
+                    }
+                    IconButton(onClick = searchByVoice) {
                         Icon(
-                            Icons.Rounded.Tv,
-                            contentDescription = stringResource(string.ui_tv_mode_title),
+                            Icons.Rounded.Mic,
+                            contentDescription = stringResource(string.ui_search_voice),
                         )
+                    }
+                    if (searchBarState.currentValue == SearchBarValue.Collapsed) {
+                        IconButton(onClick = { tvVisible = true }) {
+                            Icon(
+                                Icons.Rounded.Tv,
+                                contentDescription = stringResource(string.ui_tv_title),
+                            )
+                        }
                     }
                 }
             },
         )
     }
 
-    if (tvModeVisible) {
-        TvModeSheet(onDismissRequest = { tvModeVisible = false })
+    if (tvVisible) {
+        TvSheet(onDismissRequest = { tvVisible = false })
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -667,6 +693,7 @@ private fun AppContent(
             }
         }
         AppUpdateBar()
+        TvBar(onOpenControls = navigateToChannel)
         AppNavHost(
             navController = navController,
             navigateToDestination = navigateToDestination,
