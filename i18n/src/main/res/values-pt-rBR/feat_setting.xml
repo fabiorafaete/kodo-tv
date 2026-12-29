@@ -283,11 +283,15 @@
     <string name="feat_setting_section_player">Player</string>
     <string name="feat_setting_section_playlists">Playlists</string>
     <string name="feat_setting_update_all">Atualizar tudo</string>
-    <string name="feat_setting_update_all_description">Canais, filmes, séries e programação de todas as listas</string>
     <string name="feat_setting_update_all_cancel">Cancelar atualização</string>
     <string name="feat_setting_update_all_progress">%1$d de %2$d: %3$s</string>
     <string name="feat_setting_update_all_succeeded">Tudo atualizado</string>
-    <string name="feat_setting_update_all_failed">Não foi possível atualizar %1$d de %2$d. Toque para tentar de novo.</string>
+    <string name="feat_setting_update_all_failed">Não foi possível atualizar %1$d de %2$d. Tente de novo.</string>
+    <string name="feat_setting_server_remove">Remover servidor</string>
+    <string name="feat_setting_server_remove_title">Remover este servidor?</string>
+    <string name="feat_setting_server_remove_message">“%1$s” será removido deste dispositivo com todos os canais, filmes, séries e a programação. Os favoritos dele também serão apagados. Esta ação não pode ser desfeita.</string>
+    <string name="feat_setting_server_removing">Removendo…</string>
+    <string name="feat_setting_server_remove_failed">Não foi possível remover tudo. Tente de novo.</string>
     <string name="feat_setting_playlist_kind_live">Canais ao vivo</string>
     <string name="feat_setting_playlist_kind_series">Séries</string>
     <string name="feat_setting_playlist_kind_movies">Filmes</string>

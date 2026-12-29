@@ -296,11 +296,15 @@
     <string name="feat_setting_section_player">Player</string>
     <string name="feat_setting_section_playlists">Playlists</string>
     <string name="feat_setting_update_all">Update everything</string>
-    <string name="feat_setting_update_all_description">Channels, movies, series and programme guide of all playlists</string>
     <string name="feat_setting_update_all_cancel">Cancel the update</string>
     <string name="feat_setting_update_all_progress">%1$d of %2$d: %3$s</string>
     <string name="feat_setting_update_all_succeeded">Everything is up to date</string>
-    <string name="feat_setting_update_all_failed">Could not update %1$d of %2$d. Tap to try again.</string>
+    <string name="feat_setting_update_all_failed">Could not update %1$d of %2$d. Try again.</string>
+    <string name="feat_setting_server_remove">Remove server</string>
+    <string name="feat_setting_server_remove_title">Remove this server?</string>
+    <string name="feat_setting_server_remove_message">“%1$s” will be removed from this device with all its channels, movies, series and programme guide. Its favorites go too. This cannot be undone.</string>
+    <string name="feat_setting_server_removing">Removing…</string>
+    <string name="feat_setting_server_remove_failed">Could not remove everything. Try again.</string>
     <string name="feat_setting_playlist_kind_live">Live channels</string>
     <string name="feat_setting_playlist_kind_series">Series</string>
     <string name="feat_setting_playlist_kind_movies">Movies</string>

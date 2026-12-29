@@ -64,7 +64,9 @@ import com.m3u.business.setting.ProviderOperationState
 import com.m3u.business.setting.ProviderSubscriptionForm
 import com.m3u.business.setting.PlaylistSubscriptionPhase
 import com.m3u.business.setting.PlaylistSubscriptionState
+import com.m3u.business.setting.PlaylistServer
 import com.m3u.business.setting.PlaylistsUpdateState
+import com.m3u.business.setting.ServerRemovalState
 import com.m3u.business.setting.SettingProperties
 import com.m3u.business.setting.SettingViewModel
 import com.m3u.core.foundation.util.basic.title
@@ -126,6 +128,7 @@ fun SettingRoute(
     val playlistSubscriptionState by
         viewModel.playlistSubscriptionState.collectAsStateWithLifecycle()
     val playlistsUpdateState by viewModel.playlistsUpdateState.collectAsStateWithLifecycle()
+    val serverRemovalState by viewModel.serverRemovalState.collectAsStateWithLifecycle()
     val epgs by viewModel.epgs.collectAsStateWithLifecycle()
     val hiddenChannels by viewModel.hiddenChannels.collectAsStateWithLifecycle()
     val hiddenCategoriesWithPlaylists by viewModel.hiddenCategoriesWithPlaylists.collectAsStateWithLifecycle()
@@ -219,7 +222,10 @@ fun SettingRoute(
             codecPackState = codecPackState,
             playlists = playlists,
             playlistsUpdateState = playlistsUpdateState,
-            onUpdatePlaylists = viewModel::updateAllPlaylists,
+            serverRemovalState = serverRemovalState,
+            onUpdateServer = viewModel::updateServer,
+            onRemoveServer = viewModel::removeServer,
+            onDismissServerRemovalFailure = viewModel::dismissServerRemovalFailure,
             onCancelPlaylistsUpdate = viewModel::cancelPlaylistsUpdate,
             playlistSubscriptionInProgress = playlistSubscriptionInProgress,
             playlistSubscriptionState = playlistSubscriptionState,
@@ -295,7 +301,10 @@ private fun SettingScreen(
     codecPackState: CodecPackState,
     playlists: Map<Playlist, Int>?,
     playlistsUpdateState: PlaylistsUpdateState,
-    onUpdatePlaylists: () -> Unit,
+    serverRemovalState: ServerRemovalState,
+    onUpdateServer: (PlaylistServer) -> Unit,
+    onRemoveServer: (PlaylistServer) -> Unit,
+    onDismissServerRemovalFailure: () -> Unit,
     onCancelPlaylistsUpdate: () -> Unit,
     playlistSubscriptionInProgress: Boolean,
     playlistSubscriptionState: PlaylistSubscriptionState,
@@ -513,11 +522,6 @@ private fun SettingScreen(
                 versionName = versionName,
                 versionCode = versionCode,
                 codecPackEnabled = codecPackState.enabled,
-                playlistsUpdateState = playlistsUpdateState,
-                canUpdatePlaylists = !playlistSubscriptionInProgress &&
-                    !playlists.isNullOrEmpty(),
-                onUpdatePlaylists = onUpdatePlaylists,
-                onCancelPlaylistsUpdate = onCancelPlaylistsUpdate,
                 navigateToPlaylistManagement = {
                     if (destination != SettingDestination.Playlists) {
                         coroutineScope.launch {
@@ -581,6 +585,13 @@ private fun SettingScreen(
                         PlaylistManagementOverviewScreen(
                             backingUpOrRestoring = backingUpOrRestoring,
                             playlists = playlists,
+                            playlistsUpdateState = playlistsUpdateState,
+                            serverRemovalState = serverRemovalState,
+                            onUpdateServer = onUpdateServer,
+                            onCancelServerUpdate = onCancelPlaylistsUpdate,
+                            onRemoveServer = onRemoveServer,
+                            onDismissServerRemovalFailure =
+                                onDismissServerRemovalFailure,
                             playlistSubscriptionInProgress =
                                 playlistSubscriptionInProgress,
                             playlistSubscriptionState =

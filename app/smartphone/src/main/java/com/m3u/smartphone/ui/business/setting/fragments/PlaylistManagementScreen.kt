@@ -21,13 +21,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -70,13 +67,15 @@ import androidx.compose.ui.unit.dp
 import com.m3u.business.setting.BackingUpAndRestoringState
 import com.m3u.business.setting.PlaylistSubscriptionPhase
 import com.m3u.business.setting.PlaylistSubscriptionState
+import com.m3u.business.setting.PlaylistServer
+import com.m3u.business.setting.PlaylistsUpdateState
 import com.m3u.business.setting.ProviderDiscoveryState
 import com.m3u.business.setting.ProviderOperationState
+import com.m3u.business.setting.ServerRemovalState
+import com.m3u.business.setting.groupByServer
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
-import com.m3u.smartphone.ui.business.setting.components.countLabel
-import com.m3u.smartphone.ui.business.setting.components.kindLabel
 import com.m3u.data.repository.provider.ProviderAccountSummary
 import com.m3u.data.worker.playlistWorkTag
 import com.m3u.i18n.R.plurals
@@ -85,6 +84,7 @@ import com.m3u.smartphone.ui.business.configuration.providerDisplayName
 import com.m3u.smartphone.ui.business.setting.components.EpgPlaylistItem
 import com.m3u.smartphone.ui.business.setting.components.HiddenChannelItem
 import com.m3u.smartphone.ui.business.setting.components.HiddenPlaylistGroupItem
+import com.m3u.smartphone.ui.business.setting.components.ServerCard
 import com.m3u.smartphone.ui.material.ktx.UiBidiFormatter
 import com.m3u.smartphone.ui.material.ktx.plus
 import com.m3u.smartphone.ui.material.ktx.rememberUiBidiFormatter
@@ -112,6 +112,12 @@ internal fun playlistTitleInLocalizedSentence(
 internal fun PlaylistManagementOverviewScreen(
     backingUpOrRestoring: BackingUpAndRestoringState,
     playlists: Map<Playlist, Int>?,
+    playlistsUpdateState: PlaylistsUpdateState,
+    serverRemovalState: ServerRemovalState,
+    onUpdateServer: (PlaylistServer) -> Unit,
+    onCancelServerUpdate: () -> Unit,
+    onRemoveServer: (PlaylistServer) -> Unit,
+    onDismissServerRemovalFailure: () -> Unit,
     playlistSubscriptionInProgress: Boolean,
     playlistSubscriptionState: PlaylistSubscriptionState,
     epgCount: Int,
@@ -139,9 +145,11 @@ internal fun PlaylistManagementOverviewScreen(
     val titleComparator = remember(currentLocale) {
         playlistTitleComparator(currentLocale)
     }
-    val orderedPlaylists = playlists?.entries.orEmpty().sortedWith(
-        compareBy(titleComparator) { entry -> entry.key.title }
-    )
+    val servers = remember(playlists, titleComparator) {
+        groupByServer(playlists?.keys.orEmpty())
+            .sortedWith(compareBy(titleComparator) { server -> server.title })
+    }
+    val updatingServer = playlistsUpdateState is PlaylistsUpdateState.Running
     val accountsRequiringAttention = providerAccountSummaries.filter { account ->
         account.requiresReauthentication
     }
@@ -156,7 +164,9 @@ internal fun PlaylistManagementOverviewScreen(
         backingUpOrRestoring != BackingUpAndRestoringState.NONE
     val subscriptionInProgress =
         playlistSubscriptionState.isInProgress ||
-            playlistSubscriptionInProgress
+            playlistSubscriptionInProgress ||
+            updatingServer ||
+            serverRemovalState is ServerRemovalState.Removing
     val subscriptionStatusVisible =
         playlistSubscriptionState.phase != PlaylistSubscriptionPhase.IDLE
 
@@ -244,7 +254,7 @@ internal fun PlaylistManagementOverviewScreen(
                         )
                     }
                 }
-            } else if (playlistSubscriptionInProgress) {
+            } else if (playlistSubscriptionInProgress && !updatingServer) {
                 item(key = "playlist-update-in-progress") {
                     PlaylistPageContent {
                         PlaylistLoadingState(
@@ -258,7 +268,7 @@ internal fun PlaylistManagementOverviewScreen(
                     }
                 }
             }
-            if (orderedPlaylists.isEmpty() && !subscriptionInProgress) {
+            if (servers.isEmpty() && !subscriptionInProgress) {
                 item(key = "playlists-empty") {
                     PlaylistPageContent {
                         PlaylistInlineEmptyState(
@@ -269,30 +279,31 @@ internal fun PlaylistManagementOverviewScreen(
                     }
                 }
             } else {
-                itemsIndexed(
-                    items = orderedPlaylists,
-                    key = { _, entry -> entry.key.url },
-                ) { index, (playlist, channelCount) ->
-                    val providerAccount = providerAccountSummaries.firstOrNull { account ->
-                        account.playlistUrl == playlist.url
-                    }
-                    val providerName = providerAccount?.let { account ->
-                        providerDisplayName(account, providerDiscoveryState)
+                items(
+                    items = servers,
+                    key = { server -> server.key },
+                ) { server ->
+                    val account = providerAccountSummaries.firstOrNull { account ->
+                        account.playlistUrl == server.key
                     }
                     PlaylistPageContent {
-                        PlaylistSubscriptionRow(
-                            playlist = playlist,
-                            channelCount = channelCount,
-                            providerDisplayName = providerName,
+                        ServerCard(
+                            server = server,
+                            counts = playlists,
+                            sourceName = account?.let {
+                                providerDisplayName(it, providerDiscoveryState)
+                            },
+                            updateState = playlistsUpdateState,
+                            removalState = serverRemovalState,
                             enabled = !dataOperationInProgress && !operationInProgress,
-                            onClick = { onOpenPlaylistConfiguration(playlist) },
-                            modifier = Modifier.testTag(
-                                "playlist-management-item:${playlistWorkTag(playlist.url)}"
-                            ),
+                            busy = subscriptionInProgress,
+                            onUpdate = { onUpdateServer(server) },
+                            onCancelUpdate = onCancelServerUpdate,
+                            onRemove = { onRemoveServer(server) },
+                            onDismissRemovalFailure = onDismissServerRemovalFailure,
+                            onOpenPlaylist = onOpenPlaylistConfiguration,
+                            modifier = Modifier.padding(bottom = 12.dp),
                         )
-                        if (index != orderedPlaylists.lastIndex) {
-                            PlaylistInsetDivider()
-                        }
                     }
                 }
             }
@@ -587,89 +598,6 @@ private fun PlaylistSubscriptionStatusCard(
             }
         }
     }
-}
-
-@Composable
-private fun PlaylistSubscriptionRow(
-    playlist: Playlist,
-    channelCount: Int,
-    providerDisplayName: String?,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val bidiFormatter = rememberUiBidiFormatter()
-    val title = bidiFormatter.natural(playlist.title)
-    val source = providerDisplayName
-        ?.safeDisplayText()
-        ?.takeIf(String::isNotBlank)
-        ?.let(bidiFormatter::natural)
-        ?: stringResource(playlist.source.resId)
-    val count = playlist.countLabel(channelCount)
-    val kind = playlist.kindLabel()
-    val sourceIcon = when (playlist.source) {
-        DataSource.M3U -> Icons.Rounded.Link
-        DataSource.Xtream -> Icons.Rounded.Cloud
-        DataSource.Emby, DataSource.Jellyfin, DataSource.Provider ->
-            Icons.Rounded.Extension
-        else -> Icons.AutoMirrored.Rounded.List
-    }
-
-    ListItem(
-        headlineContent = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    textDirection = TextDirection.ContentOrLtr,
-                ),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = listOfNotNull(kind, source).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        textDirection = TextDirection.ContentOrLtr,
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = count,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        },
-        leadingContent = {
-            Icon(
-                imageVector = sourceIcon,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-            )
-        },
-        trailingContent = {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-            )
-        },
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .alpha(if (enabled) 1f else 0.38f)
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            ),
-    )
 }
 
 @Composable

@@ -4,18 +4,23 @@ import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
 import com.m3u.data.database.model.refreshable
 
-/** How "update everything" is going. */
+/** How the update of everything a server has is going. */
 sealed interface PlaylistsUpdateState {
     data object Idle : PlaylistsUpdateState
 
     /** [position] starts at 1. */
     data class Running(
+        val serverKey: String,
         val position: Int,
         val total: Int,
         val step: PlaylistUpdateStep,
     ) : PlaylistsUpdateState
 
-    data class Finished(val failures: Int, val total: Int) : PlaylistsUpdateState
+    data class Finished(
+        val serverKey: String,
+        val failures: Int,
+        val total: Int,
+    ) : PlaylistsUpdateState
 }
 
 data class PlaylistUpdateStep(
@@ -35,14 +40,15 @@ internal fun playlistUpdateSteps(playlists: Collection<Playlist>): List<Playlist
  * providers allow a single connection. A failure does not stop the others.
  */
 internal suspend fun runPlaylistUpdates(
+    serverKey: String,
     steps: List<PlaylistUpdateStep>,
     onState: (PlaylistsUpdateState) -> Unit,
     update: suspend (PlaylistUpdateStep) -> Boolean,
 ) {
     var failures = 0
     steps.forEachIndexed { index, step ->
-        onState(PlaylistsUpdateState.Running(index + 1, steps.size, step))
+        onState(PlaylistsUpdateState.Running(serverKey, index + 1, steps.size, step))
         if (!update(step)) failures += 1
     }
-    onState(PlaylistsUpdateState.Finished(failures, steps.size))
+    onState(PlaylistsUpdateState.Finished(serverKey, failures, steps.size))
 }

@@ -32,6 +32,7 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.ColorScheme
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
+import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
 import com.m3u.data.parser.xtream.XtreamInput
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.extension.ExtensionSettingEditToken
@@ -798,12 +799,22 @@ class SettingViewModel @Inject constructor(
     private var playlistsUpdateJob: Job? = null
     private var playlistsUpdateWorkId: UUID? = null
 
-    fun updateAllPlaylists() {
-        if (playlistsUpdateJob?.isActive == true || playlistSubscriptionInProgress.value) return
-        val steps = playlistUpdateSteps(playlists.value?.keys.orEmpty())
+    private val _serverRemovalState =
+        MutableStateFlow<ServerRemovalState>(ServerRemovalState.Idle)
+    val serverRemovalState: StateFlow<ServerRemovalState> = _serverRemovalState
+
+    private val isServerBusy: Boolean
+        get() = playlistsUpdateJob?.isActive == true ||
+            playlistSubscriptionInProgress.value ||
+            serverRemovalState.value is ServerRemovalState.Removing
+
+    fun updateServer(server: PlaylistServer) {
+        if (isServerBusy) return
+        val steps = playlistUpdateSteps(server.playlists)
         if (steps.isEmpty()) return
         playlistsUpdateJob = viewModelScope.launch {
             runPlaylistUpdates(
+                serverKey = server.key,
                 steps = steps,
                 onState = { _playlistsUpdateState.value = it },
                 update = ::updateAndWait,
@@ -817,6 +828,44 @@ class SettingViewModel @Inject constructor(
         playlistsUpdateJob?.cancel()
         workId?.let(workManager::cancelWorkById)
         _playlistsUpdateState.value = PlaylistsUpdateState.Idle
+    }
+
+    /** Channels, movies, series and programmes. What could not be removed stays, to try again. */
+    fun removeServer(server: PlaylistServer) {
+        if (isServerBusy) return
+        _serverRemovalState.value = ServerRemovalState.Removing(server.key)
+        _playlistsUpdateState.value = PlaylistsUpdateState.Idle
+        viewModelScope.launch {
+            // Backwards, up to a failure: the first playlist is what identifies the server.
+            val removed = server.playlists.asReversed().all { removePlaylist(it) }
+            _serverRemovalState.value = if (removed) {
+                ServerRemovalState.Idle
+            } else {
+                ServerRemovalState.Failed(server.key)
+            }
+        }
+    }
+
+    fun dismissServerRemovalFailure() {
+        if (serverRemovalState.value is ServerRemovalState.Failed) {
+            _serverRemovalState.value = ServerRemovalState.Idle
+        }
+    }
+
+    private suspend fun removePlaylist(playlist: Playlist): Boolean = try {
+        if (playlist.source == DataSource.Xtream) {
+            // Only this account uses its guide; the ones of other playlists may be shared.
+            playlist.epgUrlsOrXtreamXmlUrl().forEach { guide ->
+                playlistRepository.deleteEpgPlaylistAndProgrammes(guide)
+            }
+        }
+        playlistRepository.unsubscribe(playlist.url)
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Timber.w("Unable to remove a playlist: ${error.javaClass.simpleName}")
+        false
     }
 
     private suspend fun updateAndWait(step: PlaylistUpdateStep): Boolean = try {

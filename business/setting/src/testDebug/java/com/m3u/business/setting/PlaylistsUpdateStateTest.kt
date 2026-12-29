@@ -32,10 +32,10 @@ class PlaylistsUpdateStateTest {
     fun `goes on after a failure and reports it`() = runBlocking {
         val steps = playlistUpdateSteps(listOf(withGuide, plain))
         val states = mutableListOf<PlaylistsUpdateState>()
-        runPlaylistUpdates(steps, onState = states::add) { it.playlist != plain }
+        runPlaylistUpdates("server", steps, onState = states::add) { it.playlist != plain }
         assertEquals(
-            steps.mapIndexed { index, step -> PlaylistsUpdateState.Running(index + 1, 3, step) } +
-                PlaylistsUpdateState.Finished(failures = 1, total = 3),
+            steps.mapIndexed { index, step -> PlaylistsUpdateState.Running("server", index + 1, 3, step) } +
+                PlaylistsUpdateState.Finished("server", failures = 1, total = 3),
             states,
         )
     }

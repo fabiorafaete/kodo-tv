@@ -6,8 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.m3u.business.setting.PlaylistsUpdateState
-import com.m3u.smartphone.ui.business.setting.components.UpdateAllPreference
 import com.m3u.core.foundation.unit.DataUnit
 import com.m3u.smartphone.ui.material.ktx.plus
 import com.m3u.smartphone.ui.material.model.LocalSpacing
@@ -25,10 +23,6 @@ internal fun PreferencesFragment(
     navigateToThemeSelector: () -> Unit,
     navigateToOptional: () -> Unit,
     navigateToCodecPack: () -> Unit,
-    playlistsUpdateState: PlaylistsUpdateState,
-    canUpdatePlaylists: Boolean,
-    onUpdatePlaylists: () -> Unit,
-    onCancelPlaylistsUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val spacing = LocalSpacing.current
@@ -38,14 +32,6 @@ internal fun PreferencesFragment(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(spacing.medium)
     ) {
-        item {
-            UpdateAllPreference(
-                state = playlistsUpdateState,
-                enabled = canUpdatePlaylists,
-                onUpdate = onUpdatePlaylists,
-                onCancel = onCancelPlaylistsUpdate,
-            )
-        }
         item {
             RegularPreferences(
                 fragment = fragment,
