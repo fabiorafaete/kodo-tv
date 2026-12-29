@@ -71,6 +71,9 @@ struct Site {
     mute: Arc<AtomicBool>,
     /// Takes a second connection, and leaves it waiting until the first one closes.
     in_line: Arc<AtomicBool>,
+    /// Nothing from here on is sent. Otherwise the system may take in the whole video, which is small,
+    /// and an outage would cut nothing.
+    held_from: Arc<AtomicUsize>,
 }
 
 /// One connection of the account, for as long as it is open.
@@ -124,6 +127,8 @@ impl Site {
         let (slow, most, now, cut, quiet) = (slow_ms.clone(), allowed.clone(), open.clone(), cut_live.clone(), mute.clone());
         let in_line = Arc::new(AtomicBool::new(false));
         let (line, turns) = (in_line.clone(), Arc::new(AtomicUsize::new(0)));
+        let held_from = Arc::new(AtomicUsize::new(usize::MAX));
+        let held = held_from.clone();
         let born = Instant::now();
         let address = serve(closed.clone(), move |ask, client| {
             if d.load(Ordering::Acquire) {
@@ -221,7 +226,13 @@ impl Site {
                 let more = format!("Content-Range: bytes {from}-{}/{}\r\n", to - 1, content.len());
                 let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n{more}Connection: close\r\n\r\n", part.len());
                 client.write_all(head.as_bytes()).ok()?;
-                for chunk in sent.chunks(50_000) {
+                for (i, chunk) in sent.chunks(50_000).enumerate() {
+                    while from as usize + i * 50_000 >= held.load(Ordering::Acquire) {
+                        if gone(client) || d.load(Ordering::Acquire) {
+                            return None;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
                     client.write_all(chunk).ok()?;
                     if gone(client) || d.load(Ordering::Acquire) {
                         return None;
@@ -232,7 +243,7 @@ impl Site {
             }
             reply(client, "206 Partial Content", sent, &format!("Content-Range: bytes {from}-{}/{}\r\n", to - 1, content.len()), part.len())
         });
-        Site { address, video, cuts, busy, down, closed, slow_ms, allowed, open, cut_live, mute, in_line }
+        Site { address, video, cuts, busy, down, closed, slow_ms, allowed, open, cut_live, mute, in_line, held_from }
     }
 }
 
@@ -638,6 +649,18 @@ impl Bench {
         }
     }
 
+    /// The provider's internet goes away with the video halfway.
+    fn goes_down_after_the_first_part(&self) {
+        self.site.held_from.store(2 * PART, Ordering::Release);
+        let (down, held) = (self.site.down.clone(), self.site.held_from.clone());
+        *self.tv.after_first_part.lock().unwrap() = Some(Box::new(move || {
+            down.store(true, Ordering::Release);
+            // Whoever was waiting has noticed by the time it may go on.
+            std::thread::sleep(Duration::from_millis(200));
+            held.store(usize::MAX, Ordering::Release);
+        }));
+    }
+
     fn title(&self) -> String {
         self.tv.screen.lock().unwrap().title.clone()
     }
@@ -939,17 +962,12 @@ fn a_samsung_waits_for_a_slow_provider() {
 #[test]
 fn a_samsung_waits_for_the_internet() {
     let b = Bench::new(true, false, &[]);
-    let down = b.site.down.clone();
-    *b.tv.after_first_part.lock().unwrap() = Some(Box::new(move || {
-        down.store(true, Ordering::Release);
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(12));
-            down.store(false, Ordering::Release);
-        });
-    }));
+    b.goes_down_after_the_first_part();
     b.watch("ep1", 0);
-    b.pass(8_000);
+    b.pass(12_000);
     assert_eq!(b.tv.state(), "PLAYING");
+    assert!(!b.tv.received(&b.site.video), "there was no outage");
+    b.site.down.store(false, Ordering::Release);
     b.wait("receive the rest", 20, |_| b.tv.received(&b.site.video));
     assert_eq!((b.tv.exits(), b.tv.orders("Play")), (0, 1), "nothing was sent again");
 }
@@ -957,8 +975,7 @@ fn a_samsung_waits_for_the_internet() {
 #[test]
 fn what_the_internet_closed_comes_back() {
     let b = Bench::new(true, false, &[]);
-    let down = b.site.down.clone();
-    *b.tv.after_first_part.lock().unwrap() = Some(Box::new(move || down.store(true, Ordering::Release)));
+    b.goes_down_after_the_first_part();
     b.watch("ep1", 0);
     b.tv.jump(300_000);
     b.pass(3_000);
@@ -1012,8 +1029,7 @@ fn back_to_the_series_of_now(keeps_queue: bool, stubborn: bool) {
         let s = b.tv.screen.lock().unwrap();
         [s.address.clone(), s.queued.clone().unwrap().0]
     };
-    let down = b.site.down.clone();
-    *b.tv.after_first_part.lock().unwrap() = Some(Box::new(move || down.store(true, Ordering::Release)));
+    b.goes_down_after_the_first_part();
     b.watch("b1", 600_000);
     b.pass(3_000);
     if !b.tv.press_next() {
@@ -1076,8 +1092,7 @@ fn a_tv_that_loses_the_order_still_resumes() {
 #[test]
 fn an_outage_between_two_answers_keeps_the_place() {
     let b = Bench::new(true, false, &[]);
-    let down = b.site.down.clone();
-    *b.tv.after_first_part.lock().unwrap() = Some(Box::new(move || down.store(true, Ordering::Release)));
+    b.goes_down_after_the_first_part();
     b.watch("ep1", 600_000);
     b.pass(3_000);
     b.tv.closes_between.store(true, Ordering::Release);
