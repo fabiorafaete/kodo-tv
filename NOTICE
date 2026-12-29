@@ -4,3 +4,7 @@ Licensed under the GNU General Public License v3.0 (see LICENSE).
 This program is a modified version, changed since December 2026, of
 M3UAndroid (https://github.com/oxyroid/M3UAndroid),
 Copyright (C) oxyroid and contributors, licensed under GPL-3.0.
+
+It includes libmpv-android (https://github.com/jarnedemeulemeester/libmpv-android),
+Copyright (C) Jarne Demeulemeester and contributors, licensed under GPL-3.0-or-later,
+with the native libraries renamed when the app is built.

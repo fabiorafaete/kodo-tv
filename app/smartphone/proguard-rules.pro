@@ -318,3 +318,6 @@
 # The native decoders call these classes back by name.
 -keep class io.github.anilbeesetti.nextlib.** { *; }
 -keep class androidx.media3.decoder.** { *; }
+
+# The spare engine calls these from native code.
+-keep class dev.jdtech.mpv.MPVLib { *; }

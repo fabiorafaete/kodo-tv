@@ -73,6 +73,8 @@ import com.m3u.data.repository.provider.SubscriptionProviderRepository
 import com.m3u.data.service.ERROR_CODE_KEEPS_ENDING
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.PlayerManager
+import com.m3u.data.service.internal.spare.SpareEnginePolicy
+import com.m3u.data.service.internal.spare.SparePlayer
 import com.m3u.data.database.model.DataSource as PlaylistSource
 import com.m3u.data.service.ERROR_CODE_PHONE_ONLY
 import com.m3u.data.service.ERROR_CODE_TV_NOT_FETCHED
@@ -119,6 +121,7 @@ import timber.log.Timber
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 
@@ -383,6 +386,29 @@ class PlayerManagerImpl @Inject constructor(
                 if (!chainAccepted) return
 
                 timber.d("init mimetype chain: ${chain::class.simpleName}")
+
+                if (channelUrl in onlyInSpareEngine) {
+                    withContext(Dispatchers.Main) {
+                        playInSpareEngine(
+                            generation = generation,
+                            url = channelUrl,
+                            userAgent = userAgent,
+                            startMs = 0L,
+                            reason = PlaybackException(
+                                "The main player cannot decode it",
+                                null,
+                                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                            ),
+                        )
+                    }
+                    val sparePlayer = playerForGeneration(generation)
+                    if (applyContinueWatching && sparePlayer != null) {
+                        restoreContinueWatching(sparePlayer, channelUrl)
+                    } else {
+                        cwPosition.emit(-1L)
+                    }
+                    return
+                }
 
                 tryPlay(
                     generation = generation,
@@ -956,6 +982,85 @@ class PlayerManagerImpl @Inject constructor(
         return result
     }
 
+    /** Known in this run of the app to fail in the main player, which is not made to try again. */
+    private val onlyInSpareEngine = ConcurrentHashMap.newKeySet<String>()
+
+    /** @return whether the spare engine takes over what the main player could not play. */
+    private fun turnToSpareEngine(generation: Long, reason: PlaybackException): Boolean {
+        val current = playerForGeneration(generation) as? ExoPlayer ?: return false
+        val url = chain.url
+        val isEligible = SpareEnginePolicy.isInstalled && SpareEnginePolicy.canOpen(
+            url = url,
+            isProtected = !channel.value?.licenseType.isNullOrEmpty(),
+            isFromProvider = activeProviderPlayback,
+        )
+        if (!isEligible) return false
+        val isLive = current.isCurrentMediaItemLive || current.duration == C.TIME_UNSET
+        val startMs = if (isLive) 0L else current.currentPosition
+        val userAgent = getUserAgent(url, playlist.value)
+        timber.w("turning to the spare engine: ${reason.errorCodeName}")
+        isReconnecting.value = true
+        mainCoroutineScope.launch { playInSpareEngine(generation, url, userAgent, startMs, reason) }
+        return true
+    }
+
+    private fun playInSpareEngine(
+        generation: Long,
+        url: String,
+        userAgent: String?,
+        startMs: Long,
+        reason: PlaybackException,
+    ) {
+        providerSessionState.runIfCurrent(generation) {
+            synchronized(playerLifecycleLock) {
+                if (player.value is SparePlayer) return@runIfCurrent
+                // Many accounts allow a single connection: the main player lets go of its own first.
+                val previous = player.value
+                val playWhenReady = previous?.playWhenReady ?: true
+                previous?.let {
+                    activePlayerListener?.let(it::removeListener)
+                    it.stop()
+                    it.release()
+                }
+                extractor = null
+                player.value = null
+                tracksGroups.value = emptyList()
+                val sparePlayer = try {
+                    SparePlayer(
+                        context = context,
+                        url = url.substringBefore('|'),
+                        userAgent = userAgent,
+                        startMs = startMs,
+                        playWhenReady = playWhenReady,
+                        reason = reason,
+                    )
+                } catch (error: LinkageError) {
+                    timber.e(error, "the spare engine is not usable")
+                    null
+                } catch (error: IllegalStateException) {
+                    timber.e(error, "the spare engine is not usable")
+                    null
+                }
+                isReconnecting.value = false
+                if (sparePlayer == null) {
+                    onlyInSpareEngine -= url
+                    playbackState.value = Player.STATE_IDLE
+                    playbackException.value = reason
+                    return@runIfCurrent
+                }
+                onlyInSpareEngine += url
+                chain = MimetypeChain.Remembered(url, "")
+                val listener = createPlayerListener(generation)
+                sparePlayer.addListener(listener)
+                activePlayerListener = listener
+                activePlayerGeneration = generation
+                playbackException.value = null
+                player.value = sparePlayer
+                handlePlaybackStateChanged(generation, sparePlayer.playbackState)
+            }
+        }
+    }
+
     private fun createPlayerListener(generation: Long): Player.Listener =
         object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -1068,6 +1173,12 @@ class PlayerManagerImpl @Inject constructor(
     ) {
         providerSessionState.runIfCurrent(generation) {
             if (exception != null && reconnect(generation, exception)) return@runIfCurrent
+            if (exception != null && player.value is SparePlayer) {
+                // Neither could play it; the next time starts over with the main one.
+                onlyInSpareEngine -= chain.url
+                playbackException.value = exception
+                return@runIfCurrent
+            }
             when (val errorCode = exception?.errorCode) {
                 PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
                     timber.w("onPlayerErrorChanged, ERROR_CODE_BEHIND_LIVE_WINDOW, trying to replay")
@@ -1104,6 +1215,7 @@ class PlayerManagerImpl @Inject constructor(
                         chain = next
                         when (next) {
                             is MimetypeChain.Unsupported -> {
+                                if (turnToSpareEngine(generation, exception)) return@runIfCurrent
                                 playbackException.value = exception
                                 closeProviderSessionForGenerationAsync(
                                     generation = generation,
@@ -1130,6 +1242,13 @@ class PlayerManagerImpl @Inject constructor(
                 }
 
                 else -> {
+                    if (
+                        exception != null &&
+                        SpareEnginePolicy.canHelpWith(exception.errorCode) &&
+                        turnToSpareEngine(generation, exception)
+                    ) {
+                        return@runIfCurrent
+                    }
                     if (exception != null) {
                         timber.e(exception, PlaybackException.getErrorCodeName(exception.errorCode))
                         closeProviderSessionForGenerationAsync(
@@ -1175,6 +1294,16 @@ class PlayerManagerImpl @Inject constructor(
     ) {
         providerSessionState.runIfCurrent(generation) {
             tracksGroups.value = tracks.groups
+            if (player.value is ExoPlayer && SpareEnginePolicy.isMissingDecoder(tracks)) {
+                turnToSpareEngine(
+                    generation,
+                    PlaybackException(
+                        "There is no decoder for it",
+                        null,
+                        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                    ),
+                )
+            }
         }
     }
 

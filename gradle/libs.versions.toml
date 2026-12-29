@@ -35,6 +35,7 @@ chucker = "4.3.0"
 logback = "3.0.0"
 lottie-compose = "6.7.1"
 nextLib = "1.9.1-0.10.1"
+libmpv = "1.1.0"
 rtmpClientPage16k = "16647b19d51a08625d9ed32bf6aa31734747c4a9"
 slf4j-api = "2.0.17"
 snakeyaml = "2.3"
@@ -181,6 +182,7 @@ chucker = { module = "com.github.chuckerteam.chucker:library", version.ref = "ch
 chucker-no-op = { module = "com.github.chuckerteam.chucker:library-no-op", version.ref = "chucker" }
 logback-android = { module = "com.github.tony19:logback-android", version.ref = "logback" }
 nextlib-media3ext = { module = "io.github.anilbeesetti:nextlib-media3ext", version.ref = "nextLib" }
+libmpv = { module = "dev.jdtech.mpv:libmpv", version.ref = "libmpv" }
 nextlib-mediainfo = { module = "io.github.anilbeesetti:nextlib-mediainfo", version.ref = "nextLib" }
 rtmp-client-page16k = { module = "com.github.anenasa:LibRtmp-Client-for-Android", version.ref = "rtmpClientPage16k" }
 
