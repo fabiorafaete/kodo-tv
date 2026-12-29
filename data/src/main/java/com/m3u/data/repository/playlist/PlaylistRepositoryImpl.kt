@@ -38,6 +38,8 @@ import com.m3u.data.parser.xtream.XtreamSerial
 import com.m3u.data.parser.xtream.XtreamVod
 import com.m3u.data.parser.xtream.asChannel
 import com.m3u.data.parser.xtream.toChannel
+import com.m3u.data.parser.xtream.toXtreamAccountOrNull
+import com.m3u.data.parser.xtream.toXtreamServer
 import com.m3u.data.repository.BackupStagingFiles
 import com.m3u.data.repository.BackupOrRestoreContracts
 import com.m3u.data.repository.BoundedJsonlRecordStaging
@@ -94,8 +96,9 @@ import javax.inject.Inject
 
 private const val BUFFER_M3U_CAPACITY = 2000
 private const val BUFFER_XTREAM_CAPACITY = 2000
-private const val MAX_STAGED_CHANNELS = 200_000
-private const val MAX_STAGED_CHANNEL_BYTES = 256L * 1024L * 1024L
+// Large providers list every episode: more than 360,000 items and 100 MB have been seen.
+private const val MAX_STAGED_CHANNELS = 1_000_000
+private const val MAX_STAGED_CHANNEL_BYTES = 768L * 1024L * 1024L
 private const val MAX_STAGED_CHANNEL_RECORD_BYTES = 1024 * 1024
 private const val BUFFER_RESTORE_CAPACITY = 400
 private const val MAX_RESTORED_PROVIDER_ACCOUNTS = 256
@@ -166,6 +169,19 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     private val extensionContributionRunCoordinator: ExtensionContributionRunCoordinator,
 ) : PlaylistRepository {
     private val timber = Timber.tag("PlaylistRepositoryImpl")
+
+    override suspend fun findXtreamAccount(url: String): XtreamInput? {
+        val account = url.toXtreamAccountOrNull() ?: return null
+        return try {
+            val status = xtreamParser.getInfo(account).userInfo.status
+            account.takeIf { status.equals("Active", ignoreCase = true) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            timber.d("The playlist link has no account API: ${error.javaClass.simpleName}")
+            null
+        }
+    }
 
     override suspend fun m3uOrThrow(
         title: String,
@@ -302,6 +318,15 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         password: String,
         type: String?,
         callback: (count: Int) -> Unit
+    ): Unit = importXtream(title, basicUrl.toXtreamServer(), username, password, type, callback)
+
+    private suspend fun importXtream(
+        title: String,
+        basicUrl: String,
+        username: String,
+        password: String,
+        type: String?,
+        callback: (count: Int) -> Unit
     ): Unit = PlaylistDataMaintenanceCoordinator.withExclusive {
         val input = XtreamInput(basicUrl, username, password, type)
         val (
@@ -414,9 +439,28 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             map
                         }
                     }
+                    var importedCount = 0
                     val insertBatch = ArrayList<com.m3u.data.database.model.Channel>(BUFFER_XTREAM_CAPACITY)
                     val deleteBatches = HashMap<String, MutableList<String>>()
-                    var importedCount = 0
+                    // Looking each item up by its address would read the whole playlist every time.
+                    val existingIds = HashMap<String, Map<String, List<Int>>>()
+                    val updateBatch = ArrayList<com.m3u.data.database.model.Channel>()
+                    suspend fun flushUpdates() {
+                        if (updateBatch.isEmpty()) return
+                        database.withTransaction {
+                            updateBatch.forEach { channel ->
+                                channelDao.updateMetadataById(
+                                    id = channel.id,
+                                    category = channel.category,
+                                    title = channel.title,
+                                    cover = channel.cover,
+                                    relationId = channel.relationId,
+                                )
+                            }
+                        }
+                        updateBatch.clear()
+                        callback(importedCount)
+                    }
                     rustTabFile.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
                             val parts = line.split('\t')
@@ -459,16 +503,24 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                                             streamUrl
                                         }
                                         if (hasExistingData) {
-                                            val updated = channelDao.updateMetadataByUrl(
-                                                playlistUrl = targetPlaylistUrl,
-                                                url = effectiveUrl,
-                                                category = cat,
-                                                title = name,
-                                                cover = cover,
-                                                relationId = relId,
-                                            )
-                                            if (updated > 0) {
+                                            val ids = existingIds.getOrPut(targetPlaylistUrl) {
+                                                channelDao.getChannelUrls(targetPlaylistUrl)
+                                                    .groupBy({ it.url }, { it.id })
+                                            }[effectiveUrl].orEmpty()
+                                            if (ids.isNotEmpty()) {
+                                                ids.mapTo(updateBatch) { id ->
+                                                    com.m3u.data.database.model.Channel(
+                                                        url = effectiveUrl,
+                                                        category = cat,
+                                                        title = name,
+                                                        cover = cover,
+                                                        playlistUrl = targetPlaylistUrl,
+                                                        id = id,
+                                                        relationId = relId,
+                                                    )
+                                                }
                                                 importedCount += 1
+                                                if (updateBatch.size >= BUFFER_XTREAM_CAPACITY) flushUpdates()
                                             } else {
                                                 insertBatch.add(
                                                     com.m3u.data.database.model.Channel(
@@ -512,6 +564,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             }
                         }
                     }
+                    flushUpdates()
                     deleteBatches.forEach { (url, list) ->
                         if (list.isNotEmpty()) {
                             channelDao.deleteByPlaylistUrlAndUrls(url, list)

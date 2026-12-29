@@ -109,7 +109,7 @@ class SubscriptionWorker @AssistedInject constructor(
                             Result.failure()
                         } else {
                             var total = 0
-                            playlistRepository.m3uOrThrow(title, url) { count ->
+                            val onProgress = { count: Int ->
                                 total = count
                                 val notification = createN10nBuilder()
                                     .setContentText(findChannelProgressContentText(count))
@@ -117,6 +117,24 @@ class SubscriptionWorker @AssistedInject constructor(
                                     .setOngoing(true)
                                     .build()
                                 notificationManager.notify(notificationId, notification)
+                            }
+                            // A playlist already imported as M3U stays M3U, with its favourites.
+                            val account = if (playlistRepository.get(url) == null) {
+                                playlistRepository.findXtreamAccount(url)
+                            } else {
+                                null
+                            }
+                            if (account != null) {
+                                playlistRepository.xtreamOrThrow(
+                                    title = title,
+                                    basicUrl = account.basicUrl,
+                                    username = account.username,
+                                    password = account.password,
+                                    type = null,
+                                    callback = onProgress,
+                                )
+                            } else {
+                                playlistRepository.m3uOrThrow(title, url, onProgress)
                             }
 
                             createN10nBuilder()

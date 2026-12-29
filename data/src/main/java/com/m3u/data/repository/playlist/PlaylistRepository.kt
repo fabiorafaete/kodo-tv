@@ -7,6 +7,7 @@ import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.PlaylistWithChannels
 import com.m3u.data.database.model.Channel
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
+import com.m3u.data.parser.xtream.XtreamInput
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -23,6 +24,12 @@ interface PlaylistRepository {
     fun observe(url: String): Flow<Playlist?>
     fun observePlaylistWithChannels(url: String): Flow<PlaylistWithChannels?>
     suspend fun getPlaylistWithChannels(url: String): PlaylistWithChannels?
+
+    /**
+     * The account behind [url], when it is the link of a panel that accepts it. Such a link lists
+     * every episode, so importing the account instead is much lighter.
+     */
+    suspend fun findXtreamAccount(url: String): XtreamInput?
 
     suspend fun m3uOrThrow(
         title: String,

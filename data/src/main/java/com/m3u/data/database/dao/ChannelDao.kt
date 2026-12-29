@@ -143,6 +143,14 @@ interface ChannelDao {
 
     @Query(
         """
+        SELECT DISTINCT channel_reference FROM extension_channel_metadata_overlays
+        WHERE playlist_url = :playlistUrl
+        """
+    )
+    suspend fun getOverlaidChannelReferences(playlistUrl: String): List<String>
+
+    @Query(
+        """
         DELETE FROM channel_metadata_bases AS base
         WHERE base.playlist_url = :playlistUrl
         AND base.channel_reference NOT IN (
@@ -174,8 +182,14 @@ interface ChannelDao {
             .toTypedArray()
         if (bases.isEmpty()) return
         upsertMetadataBases(*bases)
-        bases.forEach { base ->
-            recomputeEffectiveMetadata(base.playlistUrl, base.channelReference)
+        // A channel just written already has its own title and category, so only the ones an
+        // extension changes need this. Each call reads the whole playlist: doing it for every
+        // channel made large playlists take minutes.
+        bases.groupBy(ChannelMetadataBase::playlistUrl).forEach { (playlistUrl, playlistBases) ->
+            val overlaid = getOverlaidChannelReferences(playlistUrl).toHashSet()
+            playlistBases
+                .filter { base -> base.channelReference in overlaid }
+                .forEach { base -> recomputeEffectiveMetadata(playlistUrl, base.channelReference) }
         }
     }
 
@@ -217,6 +231,9 @@ interface ChannelDao {
     @Query("DELETE FROM streams WHERE playlist_url = :playlistUrl AND (favourite = 0 AND hidden = 0)")
     suspend fun deleteByPlaylistUrlIgnoreFavOrHidden(playlistUrl: String)
 
+    @Query("SELECT id, url FROM streams WHERE playlist_url = :playlistUrl")
+    suspend fun getChannelUrls(playlistUrl: String): List<ChannelUrl>
+
     @Query("SELECT COUNT(*) FROM streams WHERE playlist_url = :playlistUrl")
     suspend fun countByPlaylistUrl(playlistUrl: String): Int
 
@@ -227,12 +244,11 @@ interface ChannelDao {
         """
         UPDATE streams
         SET `group` = :category, title = :title, cover = :cover, relation_id = :relationId
-        WHERE playlist_url = :playlistUrl AND url = :url
+        WHERE id = :id
         """
     )
-    suspend fun updateMetadataByUrl(
-        playlistUrl: String,
-        url: String,
+    suspend fun updateMetadataById(
+        id: Int,
         category: String,
         title: String,
         cover: String?,
@@ -521,3 +537,8 @@ interface ChannelDao {
     )
     fun pagingAll(query: String): PagingSource<Int, Channel>
 }
+
+data class ChannelUrl(
+    val id: Int,
+    val url: String,
+)
