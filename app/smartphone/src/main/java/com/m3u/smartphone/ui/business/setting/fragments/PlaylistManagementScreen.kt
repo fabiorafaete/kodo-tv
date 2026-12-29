@@ -140,8 +140,8 @@ internal fun PlaylistManagementOverviewScreen(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
-    val locales = LocalConfiguration.current.locales
-    val currentLocale = if (locales.isEmpty) Locale.getDefault() else locales[0]
+    // Never empty: the configuration of a screen always has the locale in use.
+    val currentLocale = LocalConfiguration.current.locales[0]
     val titleComparator = remember(currentLocale) {
         playlistTitleComparator(currentLocale)
     }

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.PowerManager
-import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,8 +19,10 @@ import com.m3u.data.database.model.isSeries
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.service.MediaCommand
+import com.m3u.data.tv.cast.TvCast
 import com.m3u.smartphone.ui.common.helper.Helper
 import com.m3u.smartphone.ui.common.internal.Toolkit
+import com.m3u.smartphone.ui.common.tv.sendVolumeButtonsTo
 import com.m3u.smartphone.ui.material.components.Background
 import com.m3u.smartphone.ui.material.model.LocalHazeState
 import dagger.hilt.android.AndroidEntryPoint
@@ -39,12 +40,13 @@ class PlayerActivity : ComponentActivity() {
     private val mirror by lazy { MirrorScreen(this, onLost = ::pauseWithoutMirror) }
 
     companion object {
-        private const val VOLUME_KEY_STEP = 0.03f
-
         // FIXME: the property is worked only when activity has one instance at most.
         var isInPipMode: Boolean = false
             private set
     }
+
+    @Inject
+    lateinit var tvCast: TvCast
 
     @Inject
     lateinit var channelRepository: ChannelRepository
@@ -55,6 +57,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        sendVolumeButtonsTo(tvCast)
         handleIntent(intent)
         setContent {
             Toolkit(
@@ -162,20 +165,6 @@ class PlayerActivity : ComponentActivity() {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isInPictureInPictureMode) {
             viewModel.onScreenVisible(false)
         }
-    }
-
-    /** The phone's volume buttons belong to whatever is playing. */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val step = when (event.keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> VOLUME_KEY_STEP
-            KeyEvent.KEYCODE_VOLUME_DOWN -> -VOLUME_KEY_STEP
-            else -> 0f
-        }
-        if (step == 0f || viewModel.tv.value == null) return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            viewModel.onVolume((viewModel.volume.value + step).coerceIn(0f, 1f))
-        }
-        return true
     }
 
     override fun onDestroy() {

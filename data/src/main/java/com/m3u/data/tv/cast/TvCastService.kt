@@ -34,6 +34,7 @@ class TvCastService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var mediaSession: TvMediaSession? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -51,6 +52,7 @@ class TvCastService : Service() {
             setReferenceCounted(false)
             acquire()
         }
+        mediaSession = TvMediaSession(this, tvCast, scope).also { tvCast.publish(it.token) }
         scope.launch {
             tvCast.session.first { it == null }
             stopSelf()
@@ -67,6 +69,8 @@ class TvCastService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        tvCast.publish(null)
+        mediaSession?.release()
         wakeLock?.release()
         wifiLock?.release()
         super.onDestroy()

@@ -2,6 +2,7 @@ package com.m3u.data.tv.cast
 
 import android.content.Context
 import android.content.Intent
+import android.media.session.MediaSession
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.core.content.ContextCompat
@@ -56,6 +57,11 @@ class TvCast @Inject constructor(
 
     private val _report = MutableStateFlow(TvReport())
     val report: StateFlow<TvReport> = _report.asStateFlow()
+
+    private val _mediaToken = MutableStateFlow<MediaSession.Token?>(null)
+
+    /** For a screen to send its volume buttons to the TV. */
+    val mediaToken: StateFlow<MediaSession.Token?> = _mediaToken.asStateFlow()
 
     private val _events = Channel<TvEvent>(Channel.UNLIMITED)
     internal val events: Flow<TvEvent> = _events.receiveAsFlow()
@@ -112,6 +118,10 @@ class TvCast @Inject constructor(
                 _session.value = null
             }
         }
+    }
+
+    internal fun publish(token: MediaSession.Token?) {
+        _mediaToken.value = token
     }
 
     internal fun load(video: TvVideo) = command {
