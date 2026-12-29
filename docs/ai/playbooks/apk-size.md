@@ -10,7 +10,6 @@ Read these first:
 
 - `AGENTS.md`
 - Relevant module `AGENTS.md` files for changed build logic
-- `docs/native-load-yaml.md` when native pack behavior is affected
 - Baseline profile or benchmark docs when startup/performance artifacts are affected
 
 ## Safe change scope
@@ -18,7 +17,6 @@ Read these first:
 The agent may modify:
 
 - Gradle packaging, resource, native library, and R8 configuration directly related to size
-- Native-load configuration and docs when required
 - Benchmark or size comparison notes
 
 The agent should avoid modifying:

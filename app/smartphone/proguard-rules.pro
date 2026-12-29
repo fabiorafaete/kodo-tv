@@ -317,3 +317,6 @@
 -dontwarn com.github.luben.zstd.util.Native
 -dontwarn com.sun.nio.file.SensitivityWatchEventModifier
 -dontwarn org.osgi.annotation.bundle.Export
+# The native decoders call these classes back by name.
+-keep class io.github.anilbeesetti.nextlib.** { *; }
+-keep class androidx.media3.decoder.** { *; }

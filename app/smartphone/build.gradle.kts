@@ -7,7 +7,6 @@ plugins {
     alias(libs.plugins.com.google.devtools.ksp)
     alias(libs.plugins.androidx.baselineprofile)
     id("kotlin-parcelize")
-    id("dev.oxyroid.native-load")
 }
 
 extensions.configure<KotlinAndroidProjectExtension> {
@@ -101,6 +100,11 @@ android {
     }
     packaging {
         resources.excludes += "META-INF/**"
+        // The APK is downloaded straight from GitHub, so the smaller file matters more.
+        jniLibs.useLegacyPackaging = true
+        // Phones and TV boxes are ARM; emulators do without the extra decoders.
+        jniLibs.excludes += listOf("avcodec", "avformat", "avutil", "media3ext", "mediainfo", "swresample", "swscale")
+            .flatMap { listOf("lib/x86/lib$it.so", "lib/x86_64/lib$it.so") }
     }
 }
 

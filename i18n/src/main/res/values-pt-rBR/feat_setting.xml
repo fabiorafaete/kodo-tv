@@ -263,18 +263,6 @@
     <string name="feat_setting_colorful_background">Fundo colorido</string>
     <string name="feat_setting_restore_schemes">Restaurar temas</string>
     <string name="feat_setting_randomly_in_favourite">Aleatório apenas nos favoritos</string>
-    <string name="feat_setting_codec_pack">Componentes de vídeo</string>
-    <string name="feat_setting_codec_pack_status">Status do componente</string>
-    <string name="feat_setting_codec_pack_installed">Instalado</string>
-    <string name="feat_setting_codec_pack_not_installed">Não instalado</string>
-    <string name="feat_setting_codec_pack_id">Versão do componente</string>
-    <string name="feat_setting_codec_pack_abi">Arquitetura do aparelho</string>
-    <string name="feat_setting_codec_pack_abi_unknown">Desconhecida</string>
-    <string name="feat_setting_codec_pack_error">Erro ao baixar</string>
-    <string name="feat_setting_codec_pack_download">Baixar</string>
-    <string name="feat_setting_codec_pack_verify">Verificar novamente</string>
-    <string name="feat_setting_codec_pack_refresh">Atualizar</string>
-    <string name="feat_setting_codec_pack_delete">Remover componentes baixados</string>
     <string name="feat_setting_theme_mode_system">Seguir sistema</string>
     <string name="feat_setting_theme_mode_light">Claro</string>
     <string name="feat_setting_theme_mode_dark">Escuro</string>
@@ -299,7 +287,6 @@
     <string name="feat_setting_menu_playlists_description">Adicionar, renomear, atualizar ou remover listas</string>
     <string name="feat_setting_menu_appearance_description">Tema, cores e ajuste da imagem</string>
     <string name="feat_setting_menu_playback_description">O que fazer quando o vídeo termina e ao atualizar listas</string>
-    <string name="feat_setting_menu_codecs_description">Suporte a mais formatos de vídeo</string>
     <string name="feat_setting_system_setting_description">Abre as configurações do app no Android</string>
     <string name="feat_setting_app_update_description">Verifica se há uma versão nova do app</string>
     <string name="feat_setting_repeat_when_ended">Reproduzir de novo quando terminar</string>

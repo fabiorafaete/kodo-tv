@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ColorLens
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Tune
@@ -24,8 +23,6 @@ internal fun RegularPreferences(
     navigateToExtensionPlugins: () -> Unit,
     navigateToThemeSelector: () -> Unit,
     navigateToOptional: () -> Unit,
-    codecPackEnabled: Boolean,
-    navigateToCodecPack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -52,15 +49,6 @@ internal fun RegularPreferences(
             selected = fragment == SettingDestination.Optional,
             onClick = navigateToOptional
         )
-        if (codecPackEnabled) {
-            Preference(
-                title = stringResource(string.feat_setting_codec_pack).title(),
-            content = stringResource(string.feat_setting_menu_codecs_description),
-                icon = Icons.Rounded.Download,
-                selected = fragment == SettingDestination.CodecPack,
-                onClick = navigateToCodecPack
-            )
-        }
     }
 }
 

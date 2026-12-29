@@ -55,7 +55,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.m3u.business.playlist.configuration.playlistConfigurationReference
 import com.m3u.business.setting.BackingUpAndRestoringState
-import com.m3u.business.setting.CodecPackState
 import com.m3u.business.setting.ExtensionPluginDiscoveryState
 import com.m3u.business.setting.ExtensionPluginOperationState
 import com.m3u.business.setting.ExtensionSettingsState
@@ -83,7 +82,6 @@ import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.configuration.PlaylistConfigurationRoute
 import com.m3u.smartphone.ui.business.configuration.providerDisplayName
 import com.m3u.smartphone.ui.business.setting.fragments.AppearanceFragment
-import com.m3u.smartphone.ui.business.setting.fragments.CodecPackFragment
 import com.m3u.smartphone.ui.business.setting.fragments.ExtensionPluginAuthorizationScreen
 import com.m3u.smartphone.ui.business.setting.fragments.ExtensionPluginDetailScreen
 import com.m3u.smartphone.ui.business.setting.fragments.ExtensionPluginListScreen
@@ -133,7 +131,6 @@ fun SettingRoute(
     val hiddenChannels by viewModel.hiddenChannels.collectAsStateWithLifecycle()
     val hiddenCategoriesWithPlaylists by viewModel.hiddenCategoriesWithPlaylists.collectAsStateWithLifecycle()
     val backingUpOrRestoring by viewModel.backingUpOrRestoring.collectAsStateWithLifecycle()
-    val codecPackState by viewModel.codecPackState.collectAsStateWithLifecycle()
     val extensionPluginDiscoveryState by
         viewModel.extensionPluginDiscoveryState.collectAsStateWithLifecycle()
     val extensionPluginOperationState by
@@ -219,7 +216,6 @@ fun SettingRoute(
             versionName = viewModel.versionName,
             versionCode = viewModel.versionCode,
             backingUpOrRestoring = backingUpOrRestoring,
-            codecPackState = codecPackState,
             playlists = playlists,
             playlistsUpdateState = playlistsUpdateState,
             serverRemovalState = serverRemovalState,
@@ -250,9 +246,6 @@ fun SettingRoute(
                 viewModel.onUnhidePlaylistCategory(playlistUrl, group)
             },
             onDeleteEpgPlaylist = { viewModel.deleteEpgPlaylist(it) },
-            onInstallCodecPack = viewModel::installCodecPack,
-            onDeleteCodecPack = viewModel::deleteCodecPack,
-            onRefreshCodecPack = viewModel::refreshCodecPack,
             extensionPlugins = extensionPlugins,
             extensionPluginDiscoveryState = extensionPluginDiscoveryState,
             extensionPluginOperationState = extensionPluginOperationState,
@@ -298,7 +291,6 @@ private fun SettingScreen(
     versionName: String,
     versionCode: Int,
     backingUpOrRestoring: BackingUpAndRestoringState,
-    codecPackState: CodecPackState,
     playlists: Map<Playlist, Int>?,
     playlistsUpdateState: PlaylistsUpdateState,
     serverRemovalState: ServerRemovalState,
@@ -322,9 +314,6 @@ private fun SettingScreen(
     onBeginSubscriptionDraft: (String, DataSource) -> Unit,
     epgs: List<Playlist>,
     onDeleteEpgPlaylist: (String) -> Unit,
-    onInstallCodecPack: () -> Unit,
-    onDeleteCodecPack: () -> Unit,
-    onRefreshCodecPack: () -> Unit,
     extensionPlugins: List<InstalledPlugin>,
     extensionPluginDiscoveryState: ExtensionPluginDiscoveryState,
     extensionPluginOperationState: ExtensionPluginOperationState,
@@ -374,7 +363,6 @@ private fun SettingScreen(
     val extensionSettingsTitle = stringResource(string.feat_setting_extension_settings)
     val appearanceTitle = stringResource(string.feat_setting_appearance)
     val optionalTitle = stringResource(string.feat_setting_optional_features)
-    val codecPackTitle = stringResource(string.feat_setting_codec_pack)
 
     val navigator = rememberListDetailPaneScaffoldNavigator<SettingDestination>()
     val backNavigationBehavior = BackNavigationBehavior.PopUntilContentChange
@@ -469,7 +457,6 @@ private fun SettingScreen(
         extensionSettingsTitle,
         appearanceTitle,
         optionalTitle,
-        codecPackTitle,
         configurationTitle,
     ) {
         val title = when (destination) {
@@ -488,7 +475,6 @@ private fun SettingScreen(
             is SettingDestination.ExtensionPluginSettings -> extensionSettingsTitle
             SettingDestination.Appearance -> appearanceTitle
             SettingDestination.Optional -> optionalTitle
-            SettingDestination.CodecPack -> codecPackTitle
         }
         Metadata.title = (
             if (destination.usesLocalizedStaticTitle()) title.title() else title
@@ -521,7 +507,6 @@ private fun SettingScreen(
                 contentPadding = contentPadding,
                 versionName = versionName,
                 versionCode = versionCode,
-                codecPackEnabled = codecPackState.enabled,
                 navigateToPlaylistManagement = {
                     if (destination != SettingDestination.Playlists) {
                         coroutineScope.launch {
@@ -550,14 +535,6 @@ private fun SettingScreen(
                         navigator.navigateTo(
                             pane = ListDetailPaneScaffoldRole.Detail,
                             contentKey = SettingDestination.Optional
-                        )
-                    }
-                },
-                navigateToCodecPack = {
-                    coroutineScope.launch {
-                        navigator.navigateTo(
-                            pane = ListDetailPaneScaffoldRole.Detail,
-                            contentKey = SettingDestination.CodecPack
                         )
                     }
                 },
@@ -999,17 +976,6 @@ private fun SettingScreen(
                     )
                 }
 
-                SettingDestination.CodecPack -> {
-                    CodecPackFragment(
-                        state = codecPackState,
-                        onInstall = onInstallCodecPack,
-                        onDelete = onDeleteCodecPack,
-                        onRefresh = onRefreshCodecPack,
-                        contentPadding = contentPadding,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
                 else -> {}
             }
         },
@@ -1078,8 +1044,7 @@ private fun PlaylistDetailPane(
 private fun SettingDestination.usesLocalizedStaticTitle(): Boolean = when (this) {
     SettingDestination.Default,
     SettingDestination.Appearance,
-    SettingDestination.Optional,
-    SettingDestination.CodecPack -> true
+    SettingDestination.Optional -> true
     SettingDestination.Playlists,
     is SettingDestination.PlaylistConfiguration,
     SettingDestination.PlaylistSourcePicker,
