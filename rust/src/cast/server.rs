@@ -199,15 +199,21 @@ impl TvServer {
     }
 
     pub fn settle(&self) {
-        let wanted: Vec<String> = {
-            let mut shelf = self.shared.shelf.write().unwrap_or_else(|e| e.into_inner());
-            if let Some((_, file)) = shelf.leaving.take() {
-                file.halt();
-            }
-            [&shelf.published, &shelf.waiting].into_iter().flatten().map(|(p, _)| p.clone()).collect()
+        if let Some((_, file)) = self.shared.shelf.write().unwrap_or_else(|e| e.into_inner()).leaving.take() {
+            file.halt();
+        }
+        self.cut_forgotten();
+    }
+
+    /// Closes the TV's requests for videos no longer here. Changing videos quickly would otherwise pile
+    /// them up until there is no room for the last one chosen.
+    pub fn cut_forgotten(&self) {
+        let known: Vec<String> = {
+            let shelf = self.shared.shelf.read().unwrap_or_else(|e| e.into_inner());
+            [&shelf.published, &shelf.waiting, &shelf.leaving].into_iter().flatten().map(|(p, _)| p.clone()).collect()
         };
         for c in self.shared.open.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-            if !c.path.is_empty() && !wanted.contains(&c.path) {
+            if !c.path.is_empty() && !known.contains(&c.path) {
                 c.cut();
             }
         }

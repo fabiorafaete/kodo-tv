@@ -687,6 +687,8 @@ impl Inner {
                 let _ = link.stop();
             }
             link.load(&ready.sheet()).and_then(|()| {
+                // The TV let go of what it had before.
+                self.server.cut_forgotten();
                 if self.lock().turn == turn { link.play() } else { Ok(()) }
             })
         };

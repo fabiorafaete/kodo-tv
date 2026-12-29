@@ -1438,6 +1438,30 @@ fn restless_evening(seed: u32) {
     assert_eq!(b.site.open.load(Ordering::Acquire), 0, "the account is still in use");
 }
 
+/// Orders on top of each other, as from someone who does not wait for the TV: only the last choice counts.
+#[test]
+fn orders_on_top_of_each_other_end_in_the_last_choice() {
+    let b = Bench::single(true, true, &["ep1", "ep2", "ep3"]);
+    b.watch("ep1", 0);
+    for round in 0..12 {
+        for id in ["ep2", "channel1", "ep3", "list2", "ep1"] {
+            b.cast.load(b.episode(id), 0, true);
+            b.cast.set_playing(round % 2 == 0);
+            b.cast.seek(round * 60_000);
+            b.cast.set_volume((round * 8) as i32);
+            b.pass(5);
+        }
+    }
+    b.cast.load(b.episode("channel2"), 0, true);
+    b.wait("the last choice", 15, |r| on(r, "channel2"));
+    b.sees("its picture", 200);
+    assert_eq!((b.tv.exits(), b.tv.orders("Stop")), (0, 0), "the TV left the video");
+    b.cast.disconnect();
+    b.wait("the button ends it", 10, |_| b.tv.state() == "STOPPED");
+    b.pass(500);
+    assert_eq!(b.site.open.load(Ordering::Acquire), 0, "the account is still in use");
+}
+
 /// Changing with the internet down: it is what was chosen last that comes, once it is back.
 #[test]
 fn what_was_chosen_during_an_outage_plays_after_it() {
