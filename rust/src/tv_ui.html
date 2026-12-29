@@ -45,6 +45,12 @@
   .bar { position: absolute; left: 0; bottom: 0; height: .3rem; background: var(--accent); }
   .star { position: absolute; right: .5rem; top: .3rem; color: #ffcd3c; font-size: 1.1rem; text-shadow: 0 0 .3rem #000; }
   .head { position: absolute; font-size: 1.15rem; font-weight: 600; }
+  .edge { position: absolute; z-index: 25; font-size: 1.1rem; font-weight: 600; text-align: center; color: var(--text); background: rgba(41,44,51,.92); }
+  .edge:hover { background: var(--accent); color: var(--bg); }
+  #edgeUp, #edgeDown { left: 14rem; right: 0; height: 2.4rem; }
+  #edgeUp { top: 0; } #edgeDown { bottom: 0; }
+  #edgeLeft, #edgeRight { width: 2.4rem; }
+  #edgeLeft { left: 14rem; } #edgeRight { right: 0; }
   .empty { position: absolute; left: 0; top: 2rem; font-size: 1.15rem; color: var(--muted); max-width: 46rem; line-height: 1.5; }
 
   #series { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: var(--bg); z-index: 20; }
@@ -87,6 +93,13 @@
   <div id="view"><div id="scroll"></div></div>
 </main>
 <section id="series" class="hide" aria-label="Episódios"><h1 id="seriesTitle" class="cut"></h1><div id="epView"><div id="eps"></div></div></section>
+<!-- Only for a pointer: the arrows of the remote and screen readers go through the items themselves. -->
+<div aria-hidden="true">
+  <button id="edgeUp" class="edge hide" tabindex="-1" data-edge="up">▲ Voltar</button>
+  <button id="edgeDown" class="edge hide" tabindex="-1" data-edge="down">▼ Mais</button>
+  <button id="edgeLeft" class="edge hide" tabindex="-1" data-edge="left">◀</button>
+  <button id="edgeRight" class="edge hide" tabindex="-1" data-edge="right">▶</button>
+</div>
 <section id="player" class="hide" aria-label="Reprodutor">
   <video id="video" playsinline></video>
   <div id="status" role="status" aria-live="polite"></div>
@@ -183,7 +196,7 @@
       b.classList.toggle('on', on);
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
-    $('title').textContent = TITLES[name];
+    $('title').textContent = TITLES[name]; leaveEdge(); drawEdges();
     var chips = name === 'live' || name === 'movie' || name === 'series';
     $('chips').classList.toggle('hide', !chips);
     $('searchBox').classList.toggle('hide', name !== 'search');
@@ -686,6 +699,8 @@
   function goBack() {
     if (isOpen()) { closePlayer(); return true; }
     if (seriesItem) { closeSeries(); return true; }
+    // With a pointer, going back up row by row takes long.
+    if (pointer && S.top > 0) { leaveEdge(); if (S.view === 'home') focusRow(0, S.rows[0].at); else focusIndex(0); drawEdges(); return true; }
     if (!document.activeElement.classList.contains('nav')) { focusRail(); return true; }
     if (S.view !== 'home') { show('home'); focusRail(); return true; }
     return false;
@@ -707,6 +722,7 @@
   }
 
   function activate(node) {
+    if (node.classList.contains('edge')) { leaveEdge(); edgeStep(node.getAttribute('data-edge')); return; }
     if (node.classList.contains('nav')) { var v = node.getAttribute('data-view'); show(v); if (v === 'search') $('q').focus(); }
     else if (node.classList.contains('chip')) {
       all('.chip').forEach(function (c) { c.classList.toggle('on', c === node); c.setAttribute('aria-pressed', c === node ? 'true' : 'false'); });
@@ -752,23 +768,77 @@
     var step = row.w + rem(); row.x = Math.max(0, Math.min(row.total * step - view.clientWidth + 4 * rem(), row.x + d * step));
     row.line.style.transform = 'translateX(' + -row.x + 'px)'; drawRow(row);
   }
-  view.addEventListener('wheel', function (e) { scrollBy(e.deltaY > 0 ? 1 : -1); });
-  // Some TV browsers turn the arrows into a pointer. It stops at the edge of the screen, so holding
-  // it there brings what comes next.
-  var pointer = null;
-  document.addEventListener('mousemove', function (e) { if (e.movementX || e.movementY) pointer = { x: e.clientX, y: e.clientY }; });
+  // Some TV browsers turn the arrows into a pointer, which stops at the edge of the screen. Getting
+  // there brings one more row, and staying brings a few more slowly: the list never runs by itself.
+  var pointer = null, edge = { at: '', steps: 0, last: 0, timer: 0 }, EDGE_STEPS = 3;
+  function rowUnder(y) {
+    var top = view.getBoundingClientRect().top;
+    return S.view === 'home' ? S.rows.filter(function (row) { var from = top + row.y - S.top; return row.line && y >= from && y < from + row.h + 2.4 * rem(); })[0] : null;
+  }
+  // What can still be reached from where the pointer is.
+  function reach() {
+    if (!pointer || isOpen()) return {};
+    if (seriesItem) { var y = -(parseFloat($('eps').style.transform.slice(11)) || 0); return { up: y > 0, down: $('eps').offsetHeight - y > $('epView').clientHeight }; }
+    var row = rowUnder(pointer.y), m = metrics();
+    return {
+      up: S.top > 0, row: row,
+      down: S.view === 'home' ? S.rows.length > 0 && S.top < S.rows[S.rows.length - 1].y : S.top < Math.ceil(S.total / m.cols) * m.h - m.visible,
+      left: !!row && row.x > 0, right: !!row && row.x < row.total * (row.w + rem()) - view.clientWidth + 4 * rem()
+    };
+  }
+  function drawEdges() {
+    var can = reach(), box = view.getBoundingClientRect();
+    ['up', 'down', 'left', 'right'].forEach(function (d) { $('edge' + d.charAt(0).toUpperCase() + d.slice(1)).classList.toggle('hide', !can[d]); });
+    if (can.row) [$('edgeLeft'), $('edgeRight')].forEach(function (n) {
+      n.style.top = box.top + can.row.y - S.top + 2.4 * rem() + 'px'; n.style.height = n.style.lineHeight = can.row.h + 'px';
+    });
+  }
+  function edgeUnder() {
+    var n = pointer && document.elementFromPoint(pointer.x, pointer.y);
+    return (n && n.getAttribute && n.getAttribute('data-edge')) || '';
+  }
+  function edgeStep(d) {
+    var can = reach(); if (!can[d]) return drawEdges();
+    var sign = d === 'down' || d === 'right' ? 1 : -1;
+    edge.last = Date.now();
+    if (d === 'left' || d === 'right') scrollRowBy(can.row, sign * 3);
+    else if (seriesItem) scrollEpisodes(sign * 3); else scrollBy(sign);
+    drawEdges();
+  }
+  function edgeWait() {
+    clearTimeout(edge.timer);
+    if (edge.steps < EDGE_STEPS) edge.timer = setTimeout(function () {
+      if (edge.at && edgeUnder() === edge.at) { edge.steps++; edgeStep(edge.at); edgeWait(); }
+    }, 1200);
+  }
+  function leaveEdge() { clearTimeout(edge.timer); edge.at = ''; edge.steps = 0; }
+  function pointerGone() { pointer = null; leaveEdge(); drawEdges(); }
+  function pointerMoved(e) {
+    pointer = { x: e.clientX, y: e.clientY };
+    if (isOpen()) return leaveEdge();
+    drawEdges();
+    var d = edgeUnder(); if (!d) { leaveEdge(); return hover(e.target); }
+    if (!isBigScreen) return;
+    var towards = d === 'down' ? e.movementY > 0 : d === 'up' ? e.movementY < 0 : d === 'right' ? e.movementX > 0 : e.movementX < 0;
+    if (!towards) { if (d !== edge.at) leaveEdge(); else clearTimeout(edge.timer); return; }
+    if (d !== edge.at) { leaveEdge(); edge.at = d; }
+    if (Date.now() - edge.last < 500) return edgeWait();
+    edge.steps = 1; edgeStep(d); edgeWait();
+  }
+  // The highlight goes with the pointer, so the place is not lost when the TV hides it.
+  function hover(n) {
+    while (n && n !== document && n.tagName !== 'BUTTON') n = n.parentNode;
+    if (!n || n.tagName !== 'BUTTON' || n === document.activeElement) return;
+    if (n._row) { S.row = S.rows.indexOf(n._row); n._row.at = n._at; } else if (n._index !== undefined) S.focus = n._index;
+    n.focus({ preventScroll: true });
+  }
+  document.addEventListener('mousemove', function (e) { if (e.movementX || e.movementY) pointerMoved(e); });
   document.addEventListener('mousedown', function (e) { pointer = { x: e.clientX, y: e.clientY }; });
-  setInterval(function () {
-    if (!pointer || !isBigScreen || isOpen()) return;
-    var edge = 2.5 * rem(), box = view.getBoundingClientRect();
-    var d = pointer.y > innerHeight - edge ? 1 : pointer.y > box.top && pointer.y < box.top + edge ? -1 : 0;
-    if (seriesItem) { var frame = $('epView').getBoundingClientRect(); if (pointer.y < frame.top + edge && pointer.y > frame.top) d = -1; if (d) scrollEpisodes(d); return; }
-    if (pointer.x < box.left) return;
-    if (d) return scrollBy(d);
-    if (S.view !== 'home') return;
-    d = pointer.x > innerWidth - edge ? 1 : pointer.x < box.left + edge ? -1 : 0;
-    if (d) S.rows.forEach(function (row) { var top = box.top + row.y - S.top; if (row.line && pointer.y >= top && pointer.y < top + row.h + 2.4 * rem()) scrollRowBy(row, d); });
-  }, 350);
+  document.addEventListener('wheel', function (e) {
+    if (isOpen() || Date.now() - edge.last < (isBigScreen ? 300 : 60)) return;
+    edge.last = Date.now(); if (seriesItem) scrollEpisodes(e.deltaY > 0 ? 1 : -1); else scrollBy(e.deltaY > 0 ? 1 : -1);
+    drawEdges();
+  });
   // Others move the focus by themselves, and then the list has to follow.
   document.addEventListener('focusin', function (e) {
     var n = e.target; if (pointer || isOpen() || seriesItem || !n.classList) return;
@@ -782,7 +852,7 @@
   // 10233/10232 and 176/177 next/previous track.
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode, typing = document.activeElement === $('q'), done = true;
-    if (k >= 37 && k <= 40) pointer = null;
+    if (k >= 37 && k <= 40 && pointer) pointerGone();
     if (k === 13 || (k >= 37 && k <= 40)) fillScreen();
     if (k === 10009 || k === 461 || k === 27 || (k === 8 && !typing)) {
       if (Date.now() - leftFullScreen < 400) return e.preventDefault();

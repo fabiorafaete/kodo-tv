@@ -45,7 +45,8 @@ player. Quality follows the connection only when a channel offers several; a fil
 ## Browsing and changing channel
 
 The home has a row for every category and the lists have no limit: items are asked for a little before they
-come into view. TV browsers that turn the arrows into a pointer go on when it is held at an edge.
+come into view. On TV browsers that turn the arrows into a pointer, reaching an edge brings one more row,
+staying there brings two more slowly, and OK on the bar at the edge brings the next. Back goes to the top.
 A channel number opens as soon as no longer number could match, or 0.9 seconds after the last digit.
 
 ## Phones that freeze apps
