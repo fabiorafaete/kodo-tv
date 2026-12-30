@@ -193,8 +193,11 @@ fun ChannelMask(
         playerState.playState
     ) {
         derivedStateOf {
-            playerState.player
-                ?.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH) == true
+            // A channel arrives as fast as it plays: rushing it only uses up what is stored. A finger
+            // resting on the screen was enough to do so.
+            playerState.player?.let {
+                it.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH) && !it.isCurrentMediaItemLive
+            } == true
         }
     }
 
