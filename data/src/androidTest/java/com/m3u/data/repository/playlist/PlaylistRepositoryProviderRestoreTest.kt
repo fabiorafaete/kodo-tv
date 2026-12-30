@@ -13,6 +13,8 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.ChannelPlaybackReference
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
+import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
+import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProviderAccount
 import com.m3u.data.database.model.ProviderCredentialEntity
 import com.m3u.data.parser.m3u.M3UParserImpl
@@ -384,6 +386,46 @@ class PlaylistRepositoryProviderRestoreTest {
                 scheduler.cancelledPlaylistUrls.toSet(),
             )
             assertTrue(scheduler.enqueuedPlaylistUrls.isEmpty())
+        }
+    }
+
+    @Test
+    fun removingAnAccountTakesItsGuideAndFilesButNotTheOnesOfOthers() = runBlocking {
+        withTestRepository { database, repository, context ->
+            fun account(user: String) = Playlist(
+                title = user,
+                url = "http://provider.example/player_api.php?username=$user&password=p&xtream_type=live",
+                source = DataSource.Xtream,
+            )
+            val gone = account("gone")
+            val stays = account("stays")
+            val syncDirectory = File(context.filesDir, "kodo_sync").apply { mkdirs() }
+            val delta = File(context.cacheDir, "xtream_rust_delta_old.tsv").apply { writeText("old") }
+            listOf(gone, stays).forEach { playlist ->
+                database.playlistDao().insertOrReplace(playlist)
+                XtreamSyncFiles.manifest(syncDirectory, playlist.url).writeText("live")
+                playlist.epgUrlsOrXtreamXmlUrl().forEach { guide ->
+                    database.programmeDao().insertOrReplace(
+                        Programme(
+                            channelId = "channel",
+                            epgUrl = guide,
+                            start = 1,
+                            end = 2,
+                            title = "Programme",
+                            description = "",
+                            categories = emptyList(),
+                        )
+                    )
+                }
+            }
+
+            repository.unsubscribe(gone.url)
+
+            assertEquals(listOf(stays), database.playlistDao().getAll())
+            assertEquals(stays.epgUrlsOrXtreamXmlUrl(), database.programmeDao().getEpgUrls())
+            assertFalse(XtreamSyncFiles.manifest(syncDirectory, gone.url).exists())
+            assertTrue(XtreamSyncFiles.manifest(syncDirectory, stays.url).delete())
+            assertFalse(delta.exists())
         }
     }
 

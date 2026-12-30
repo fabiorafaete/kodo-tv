@@ -29,7 +29,6 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.ColorScheme
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
-import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
 import com.m3u.data.parser.xtream.XtreamInput
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.extension.ExtensionSettingEditToken
@@ -846,12 +845,6 @@ class SettingViewModel @Inject constructor(
     }
 
     private suspend fun removePlaylist(playlist: Playlist): Boolean = try {
-        if (playlist.source == DataSource.Xtream) {
-            // Only this account uses its guide; the ones of other playlists may be shared.
-            playlist.epgUrlsOrXtreamXmlUrl().forEach { guide ->
-                playlistRepository.deleteEpgPlaylistAndProgrammes(guide)
-            }
-        }
         playlistRepository.unsubscribe(playlist.url)
         true
     } catch (cancelled: CancellationException) {

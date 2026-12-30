@@ -37,6 +37,9 @@ interface ProgrammeDao {
         relationId: String
     ): PagingSource<Int, Programme>
 
+    @Query("SELECT DISTINCT epg_url FROM programmes")
+    suspend fun getEpgUrls(): List<String>
+
     @Query("DELETE FROM programmes WHERE epg_url = :epgUrl")
     suspend fun cleanByEpgUrl(epgUrl: String)
 

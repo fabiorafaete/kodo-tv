@@ -402,8 +402,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 if (requiredSeries) add(seriesPlaylistUrl)
             }
             callback(0)
-            val syncDir = File(context.filesDir, "kodo_sync").apply { mkdirs() }
-            val manifestFile = File(syncDir, "${playlistWorkTag(livePlaylistUrl)}.manifest")
+            val manifestFile = XtreamSyncFiles.manifest(syncDirectory.apply { mkdirs() }, livePlaylistUrl)
             val hasExistingData = if (type == null) {
                 requiredPlaylistUrls.all { url -> channelDao.countByPlaylistUrl(url) > 0 }
             } else {
@@ -414,7 +413,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             }
             val rustTabFile = if (type == null) {
                 runCatching {
-                    val tempFile = File.createTempFile("xtream_rust_delta_", ".tsv")
+                    val tempFile = XtreamSyncFiles.createDelta(context.cacheDir)
                     val summaryJson = withContext(Dispatchers.IO) {
                         com.m3u.data.nativebridge.SmartIptvNative.syncXtreamDeltaToFile(
                             basicUrl,
@@ -1363,6 +1362,30 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     }
         .flowOn(Dispatchers.Default)
 
+    private val syncDirectory: File get() = File(context.filesDir, "kodo_sync")
+
+    /** What is left of the playlists that are gone. They are gone even if this fails: the next time tries again. */
+    private suspend fun deleteLeftovers() {
+        try {
+            val playlists = database.withTransaction {
+                playlistDao.getAll().also { playlists ->
+                    unusedGuides(programmeDao.getEpgUrls(), playlists)
+                        .forEach { guide -> programmeDao.cleanByEpgUrl(guide) }
+                }
+            }
+            withContext(Dispatchers.IO) {
+                XtreamSyncFiles.deleteUnusedManifests(syncDirectory, playlists)
+                XtreamSyncFiles.deleteDeltas(context.cacheDir)
+            }
+            // The finished work of an account still holds its password.
+            workManager.pruneWork().await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            timber.w("Unable to delete what a playlist left (%s)", error.javaClass.simpleName)
+        }
+    }
+
     override suspend fun unsubscribe(url: String): Playlist? {
         val canonicalM3uUrl = if (
             url.toUri().scheme.equals(
@@ -1389,7 +1412,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                     .takeIf { candidate -> candidate != url }
                     ?.let { candidate -> playlistDao.get(candidate) }
                     ?.takeIf { candidate -> candidate.source == DataSource.M3U }
-            if (target?.source?.isSubscriptionProvider == true) {
+            val removedPlaylist = if (target?.source?.isSubscriptionProvider == true) {
                 val removed = providerLifecycleCoordinator.withOperation {
                     subscriptionProviderRepository.removeAccount(target.url)
                     target
@@ -1417,6 +1440,8 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                     current
                 }
             }
+            deleteLeftovers()
+            removedPlaylist
         }
     }
 
