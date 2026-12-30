@@ -24,6 +24,8 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.m3u.data.R
 import com.m3u.data.database.model.DataSource
+import com.m3u.data.database.model.Playlist
+import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
 import com.m3u.data.parser.xtream.XtreamInput
 import com.m3u.data.parser.xtream.isXtreamApiLink
 import com.m3u.data.parser.xtream.toXtreamServer
@@ -120,6 +122,7 @@ class SubscriptionWorker @AssistedInject constructor(
                                     .build()
                                 notificationManager.notify(notificationId, notification)
                             }
+                            val before = playlistRepository.getAll()
                             // A playlist already imported as M3U stays M3U, with its favourites.
                             val account = if (url.isXtreamApiLink() || playlistRepository.get(url) == null) {
                                 playlistRepository.findXtreamAccount(url)
@@ -138,6 +141,7 @@ class SubscriptionWorker @AssistedInject constructor(
                             } else {
                                 playlistRepository.m3uOrThrow(title, url, onProgress)
                             }
+                            fetchNewGuides(before)
 
                             createN10nBuilder()
                                 .setContentText(findCompleteContentText(total))
@@ -221,6 +225,7 @@ class SubscriptionWorker @AssistedInject constructor(
                                 XtreamInput(basicUrl.toXtreamServer(), username, password)
                             )
                         }
+                        val before = playlistRepository.getAll()
                         playlistRepository.xtreamOrThrow(
                             effectiveTitle, account?.basicUrl ?: basicUrl, username, password, type
                         ) { count ->
@@ -231,6 +236,7 @@ class SubscriptionWorker @AssistedInject constructor(
                                 .build()
                             notificationManager.notify(notificationId, notification)
                         }
+                        fetchNewGuides(before)
                         createN10nBuilder()
                             .setContentText(findCompleteContentText(total))
                             .buildThenNotify()
@@ -253,6 +259,13 @@ class SubscriptionWorker @AssistedInject constructor(
                 // do nothing
                 Result.failure()
             }
+        }
+    }
+
+    /** A playlist just added gets its guide without anybody asking, as soon as this work is over. */
+    private suspend fun fetchNewGuides(before: List<Playlist>) {
+        newGuideOwners(before = before, after = playlistRepository.getAll()).forEach { url ->
+            epg(workManager, url, ignoreCache = false)
         }
     }
 
@@ -522,6 +535,14 @@ class SubscriptionWorker @AssistedInject constructor(
         private val ATOMIC_NOTIFICATION_ID = AtomicInteger()
     }
 }
+
+/** The playlists that have a guide now and did not before. Refreshing one that already had it changes nothing. */
+internal fun newGuideOwners(before: List<Playlist>, after: List<Playlist>): List<String> =
+    after.urlsWithGuide() - before.urlsWithGuide().toSet()
+
+private fun List<Playlist>.urlsWithGuide(): List<String> =
+    filter { playlist -> runCatching { playlist.epgUrlsOrXtreamXmlUrl() }.getOrDefault(emptyList()).isNotEmpty() }
+        .map(Playlist::url)
 
 internal fun String.isLocalM3uSource(): Boolean =
     startsWith("content:", ignoreCase = true) ||
