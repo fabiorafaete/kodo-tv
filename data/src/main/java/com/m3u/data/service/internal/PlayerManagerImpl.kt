@@ -23,6 +23,7 @@ import androidx.media3.datasource.rtmp.RtmpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.MediaExtractorCompat
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
@@ -933,6 +934,7 @@ class PlayerManagerImpl @Inject constructor(
             .setMediaSourceFactory(mediaSourceFactory)
             .setRenderersFactory(renderersFactory)
             .setTrackSelector(createTrackSelector())
+            .setSeekParameters(SeekParameters(SEEK_TOLERANCE_US, SEEK_TOLERANCE_US))
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .setHandleAudioBecomingNoisy(true)
@@ -1791,3 +1793,6 @@ private sealed class MimetypeChain(val url: String) {
         }
     }
 }
+
+/** A whole picture this close to the chosen place is shown at once, instead of decoding up to the exact one. */
+private const val SEEK_TOLERANCE_US = 2_000_000L

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -224,16 +225,11 @@ fun ChannelMask(
 
     var volumeBeforeMuted: Float by remember { mutableFloatStateOf(0.4f) }
 
-    var bufferedPosition: Long? by remember { mutableStateOf(null) }
-    LaunchedEffect(bufferedPosition) {
-        bufferedPosition?.let {
-            delay(150.milliseconds)
-            playerState.player?.seekTo(it)
-        }
-    }
-    LaunchedEffect(playerState.playState) {
-        if (playerState.playState == Player.STATE_READY) {
-            bufferedPosition = null
+    val seeking = rememberSeekingState(playerState.player)
+    LaunchedEffect(seeking.isDragging) {
+        while (seeking.isDragging) {
+            maskState.wake()
+            delay(500.milliseconds)
         }
     }
 
@@ -388,10 +384,7 @@ fun ChannelMask(
                     MaskButton(
                         state = maskState,
                         icon = Icons.Rounded.Replay10,
-                        onClick = {
-                            val player = playerState.player ?: return@MaskButton
-                            player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                        },
+                        onClick = { seeking.skip(-SKIP_MILLIS) },
                         contentDescription = stringResource(string.feat_channel_cd_rewind),
                     )
                 }
@@ -415,12 +408,7 @@ fun ChannelMask(
                     MaskButton(
                         state = maskState,
                         icon = Icons.Rounded.Forward10,
-                        onClick = {
-                            val player = playerState.player ?: return@MaskButton
-                            val dur = player.duration
-                            val next = player.currentPosition + 10_000L
-                            player.seekTo(if (dur > 0L) next.coerceAtMost(dur) else next)
-                        },
+                        onClick = { seeking.skip(SKIP_MILLIS) },
                         contentDescription = stringResource(string.feat_channel_cd_forward),
                     )
                 }
@@ -543,12 +531,13 @@ fun ChannelMask(
                 SliderImpl(
                     contentDuration = contentDuration,
                     contentPosition = contentPosition,
-                    bufferedPosition = bufferedPosition,
+                    seekPosition = seeking.target,
                     isPanelExpanded = currentIsPanelExpanded,
-                    onBufferedPositionChanged = {
-                        bufferedPosition = it
+                    onSeekPositionChanged = {
+                        seeking.drag(it)
                         maskState.wake()
-                    }
+                    },
+                    onSeekPositionChosen = seeking::release,
                 )
             },
             onPaddingsChanged = onPaddingsChanged,
@@ -559,8 +548,9 @@ fun ChannelMask(
 
 @Composable
 private fun SliderImpl(
-    bufferedPosition: Long?,
-    onBufferedPositionChanged: (Long) -> Unit,
+    seekPosition: Long?,
+    onSeekPositionChanged: (Long) -> Unit,
+    onSeekPositionChosen: () -> Unit,
     contentPosition: Long,
     contentDuration: Long,
     isPanelExpanded: Boolean,
@@ -568,12 +558,14 @@ private fun SliderImpl(
 ) {
     val spacing = LocalSpacing.current
     val animContentPosition by animateFloatAsState(
-        targetValue = (bufferedPosition
+        targetValue = (seekPosition
             ?: contentPosition.coerceAtLeast(0L)).toFloat(),
+        // It stays under the finger.
+        animationSpec = if (seekPosition != null) snap() else spring(),
         label = "anim-content-position"
     )
     val fontWeight by animateIntAsState(
-        targetValue = if (bufferedPosition != null) 800
+        targetValue = if (seekPosition != null) 800
         else 400,
     )
     val progressDescription = stringResource(string.feat_channel_cd_progress)
@@ -584,7 +576,7 @@ private fun SliderImpl(
     ) {
         Text(
             text = ChannelMaskUtils.timeunitDisplayTest(
-                (bufferedPosition ?: contentPosition)
+                (seekPosition ?: contentPosition)
                     .toDuration(DurationUnit.MILLISECONDS)
             ),
             style = MaterialTheme.typography.bodyMedium,
@@ -602,7 +594,8 @@ private fun SliderImpl(
             valueRange = 0f..contentDuration
                 .coerceAtLeast(0L)
                 .toFloat(),
-            onValueChange = { onBufferedPositionChanged(it.roundToLong()) },
+            onValueChange = { onSeekPositionChanged(it.roundToLong()) },
+            onValueChangeFinished = onSeekPositionChosen,
             thumb = {
                 SliderDefaults.Thumb(
                     interactionSource = sliderInteractionSource,
