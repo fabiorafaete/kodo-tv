@@ -58,6 +58,8 @@ const FORGOTTEN: Duration = Duration::from_secs(8);
 /// The same, for a TV that was still opening the video when the Wi-Fi went away.
 const BACK: Duration = Duration::from_secs(4);
 const MAX_STRAYS: u32 = 3;
+/// TVs give up a video paused for some minutes, and cannot go on with it by themselves.
+const LONG_PAUSE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 pub const END_MS: i64 = 6_000;
 
 /// The TV stays connected after any of these; the app puts them into words.
@@ -774,6 +776,7 @@ impl Inner {
         // When the picture was last seen moving, with all of the video on its way.
         let mut well_at = started;
         let mut restarted: Option<Instant> = None;
+        let mut pause = Pause::default();
         loop {
             let rest = {
                 let s = self.mine(turn)?;
@@ -880,6 +883,7 @@ impl Inner {
                     continue;
                 }
             }
+            pause.see(&status, at, self.server.asked());
             doubted = !doubted && status.doing != Doing::Stopped && status.position_ms < START_MS && at > 2 * START_MS;
             if doubted {
                 continue;
@@ -891,8 +895,16 @@ impl Inner {
                         self.load_again(turn, at, false, true);
                         return Ok(());
                     }
+                    let is_ours = shows(&status, &s.address);
+                    if is_ours && pause.ended_badly(playing, self.server.asked()) {
+                        let at = pause.place;
+                        drop(s);
+                        self.load_again(turn, at, false, true);
+                        return Ok(());
+                    }
                     s.rest(at);
-                    return Ok(());
+                    drop(s);
+                    return if is_ours && !playing { self.wait_for_the_remote(turn, &ready, at) } else { Ok(()) };
                 }
                 Meaning::Ended => return end(s),
                 Meaning::Follow => {}
@@ -952,6 +964,34 @@ impl Inner {
                 continue;
             }
             self.look_ahead(s, &ready, left);
+        }
+    }
+
+    /// The TV gave up a paused video. Play on its remote still works while nothing else is on: the TV tries
+    /// to open the video again, and here it is given back at the right place.
+    fn wait_for_the_remote(&self, turn: u64, ready: &Prepared, at: i64) -> Result<(), Stop> {
+        let mut asked = None;
+        let mut heard = Instant::now();
+        loop {
+            self.nap(turn, LOST_ASK)?;
+            let Ok(status) = self.link().status() else {
+                if heard.elapsed() >= GIVE_UP {
+                    return Ok(());
+                }
+                continue;
+            };
+            heard = Instant::now();
+            if !shows(&status, &ready.address) {
+                return Ok(());
+            }
+            let now = self.server.asked();
+            // Without an address it could be anything else playing.
+            let is_on = matches!(status.doing, Doing::Playing | Doing::Loading) && !status.address.trim().is_empty();
+            // What it asked for right after stopping still belongs to the stop.
+            if is_on || now > *asked.get_or_insert(now) {
+                self.load_again(turn, at, false, true);
+                return Ok(());
+            }
         }
     }
 
@@ -1120,6 +1160,43 @@ impl Outage {
             Some(_) => {}
         }
         false
+    }
+}
+
+/// Follows a pause until the picture moves again.
+#[derive(Default)]
+struct Pause {
+    since: Option<Instant>,
+    /// It was long, and is over.
+    waking: bool,
+    place: i64,
+    /// How many times the TV had asked for videos until then.
+    asked: usize,
+}
+
+impl Pause {
+    fn see(&mut self, status: &TvStatus, at: i64, asked: usize) {
+        match status.doing {
+            Doing::Paused => {
+                self.since.get_or_insert_with(Instant::now);
+                (self.waking, self.place, self.asked) = (false, at, asked);
+            }
+            Doing::Playing | Doing::Loading => {
+                self.waking |= self.is_long();
+                self.since = None;
+                self.waking &= status.position_ms < self.place + START_MS;
+            }
+            Doing::Stopped => {}
+        }
+    }
+
+    fn is_long(&self) -> bool {
+        self.since.is_some_and(|t| t.elapsed() >= LONG_PAUSE)
+    }
+
+    /// Whether the TV stopped because it could not go on, and not because the person wanted it to.
+    fn ended_badly(&self, playing: bool, asked: usize) -> bool {
+        self.waking || self.is_long() && (playing || asked > self.asked)
     }
 }
 

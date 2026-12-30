@@ -17,6 +17,10 @@ episode do not. After a drop the TV returns to what was on it last, at the same 
 The phone relays the video, so it must stay on the Wi-Fi. The app asks to be left out of battery
 optimization, as some makers freeze apps with the screen off.
 
+Most TVs give up a video paused for some minutes. The phone then waits: play on the remote gives the TV the
+video again at the same place, as long as nothing else was opened there and the TV tries to open it. Some TVs
+may leave their player altogether, and then only the app brings the video back.
+
 ## What goes on by itself
 
 Only episodes: the next one starts when one ends. A film stops at its end, and a channel never changes by

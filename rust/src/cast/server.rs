@@ -233,7 +233,12 @@ impl TvServer {
     }
 
     pub fn was_asked(&self) -> bool {
-        self.shared.asked.load(Ordering::Acquire) > 0
+        self.asked() > 0
+    }
+
+    /// How many times the TV asked for a video.
+    pub fn asked(&self) -> usize {
+        self.shared.asked.load(Ordering::Acquire)
     }
 
     pub fn close(&self) {

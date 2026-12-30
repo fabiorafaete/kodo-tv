@@ -363,6 +363,31 @@ impl Tv {
         let at = if state == "STOPPED" { 0 } else { Self::at(&s) };
         Self::become_(&mut s, state, at);
     }
+    /// Play on the remote after a long pause: the TV asks for the video again, and gives up.
+    fn play_in_vain(&self, shows_it: bool) {
+        let turn = self.opened.load(Ordering::Acquire);
+        let address = {
+            let mut s = self.screen.lock().unwrap();
+            if shows_it {
+                Self::become_(&mut s, "TRANSITIONING", 0);
+            }
+            s.address.clone()
+        };
+        if shows_it {
+            // Long enough for the phone to see it.
+            std::thread::sleep(Duration::from_millis(4_000));
+        } else {
+            let url = url::Url::parse(&address).unwrap();
+            let mut socket = TcpStream::connect((url.host_str().unwrap(), url.port().unwrap())).unwrap();
+            socket.write_all(format!("GET {} HTTP/1.1\r\nHost: tv\r\nRange: bytes=0-9\r\n\r\n", url.path()).as_bytes()).unwrap();
+            lan::line(&mut BufReader::new(socket)).unwrap();
+        }
+        // Unless it was given the video again meanwhile.
+        if self.opened.load(Ordering::Acquire) == turn {
+            self.remote("STOPPED");
+        }
+    }
+
     /// The Wi-Fi goes away: the TV keeps the picture and goes on waiting for what will never come.
     fn lose_wifi(&self) {
         self.off.store(true, Ordering::Release);
@@ -787,6 +812,83 @@ fn stopping_with_the_remote_is_not_the_end() {
     b.tv.remote("STOPPED");
     b.wait("see the stop", 5, |r| !r.playing && r.connected);
     assert_eq!(b.events(), [ended("ep1")]);
+}
+
+fn paused_for_long(id: &str) -> Bench {
+    let b = Bench::single(true, true, &["ep1", "ep2"]);
+    b.watch(id, if id.starts_with("channel") { 0 } else { 120_000 });
+    b.pass(2_500);
+    b.tv.remote("PAUSED_PLAYBACK");
+    b.wait("see the pause", 5, |r| !r.playing);
+    b.pass(3_500);
+    b
+}
+
+fn is_back(b: &Bench, id: &str) {
+    b.wait("back on the TV", 15, |r| on(r, id) && b.tv.state() == "PLAYING");
+    if !id.starts_with("channel") {
+        b.wait("at the same place", 5, |_| (119_000..140_000).contains(&b.tv.position()));
+    }
+    assert_eq!(b.events(), []);
+}
+
+fn plays_after_the_tv_gave_up(id: &str, shows_it: bool) {
+    let b = paused_for_long(id);
+    b.tv.remote("STOPPED");
+    b.pass(8_000);
+    assert_eq!((b.tv.state(), b.tv.orders("SetAVTransportURI")), ("STOPPED", 1), "nobody asked for it");
+    b.tv.play_in_vain(shows_it);
+    is_back(&b, id);
+}
+
+#[test]
+fn the_remote_plays_an_episode_after_a_long_pause() {
+    plays_after_the_tv_gave_up("ep1", false);
+}
+
+#[test]
+fn the_remote_plays_a_film_after_a_long_pause() {
+    plays_after_the_tv_gave_up("film1", true);
+}
+
+#[test]
+fn the_remote_plays_a_channel_after_a_long_pause() {
+    plays_after_the_tv_gave_up("channel1", false);
+}
+
+fn goes_on_after_an_error(shows_it: bool) {
+    let b = paused_for_long("ep1");
+    b.tv.play_in_vain(shows_it);
+    is_back(&b, "ep1");
+    // Going well again, stopping is up to the person.
+    b.pass(6_000);
+    b.tv.remote("STOPPED");
+    b.pass(8_000);
+    assert_eq!((b.tv.state(), b.tv.orders("SetAVTransportURI")), ("STOPPED", 2));
+}
+
+#[test]
+fn a_long_pause_that_ends_in_an_error_goes_on() {
+    goes_on_after_an_error(false);
+}
+
+#[test]
+fn a_long_pause_that_ends_while_opening_goes_on() {
+    goes_on_after_an_error(true);
+}
+
+#[test]
+fn a_tv_that_went_elsewhere_after_a_pause_is_left_alone() {
+    let b = paused_for_long("ep1");
+    b.tv.remote("STOPPED");
+    b.pass(4_000);
+    b.tv.screen.lock().unwrap().address = "http://other/video.mp4".into();
+    b.tv.remote("PLAYING");
+    b.pass(8_000);
+    assert_eq!(b.tv.orders("SetAVTransportURI"), 1);
+    // The app still brings it back.
+    b.cast.set_playing(true);
+    is_back(&b, "ep1");
 }
 
 #[test]
