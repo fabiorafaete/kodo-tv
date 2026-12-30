@@ -29,6 +29,8 @@ import com.m3u.data.repository.extension.ExtensionContributionRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.tv.ConnectionToTvValue
 import com.m3u.data.repository.tv.TvRepository
+import com.m3u.data.service.PlayerManager
+import com.m3u.data.service.WatchProgress
 import com.m3u.data.tv.model.RemoteDirection
 import com.m3u.data.tv.model.TvInfo
 import com.m3u.data.worker.SubscriptionWorker
@@ -66,6 +68,7 @@ class AppViewModel @Inject constructor(
     private val workManager: WorkManager,
     private val tvRepository: TvRepository,
     private val tvApi: TvApiDelegate,
+    private val playerManager: PlayerManager,
 ) : ViewModel() {
     var searchQuery = mutableStateOf("")
 
@@ -174,6 +177,11 @@ class AppViewModel @Inject constructor(
                 .mapResource { it }
         }
         .stateIn(viewModelScope, SharingStarted.Lazily, Resource.Loading)
+
+    suspend fun getEpisodeProgress(
+        series: Channel,
+        episodes: List<XtreamEpisodeInfo>,
+    ): Map<String, WatchProgress> = playerManager.getEpisodeProgress(series, episodes)
 
     suspend fun isSeries(channel: Channel): Boolean =
         playlistRepository.get(channel.playlistUrl)?.isSeries == true

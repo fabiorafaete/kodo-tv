@@ -108,6 +108,7 @@ import com.m3u.smartphone.ui.material.components.mask.MaskButton
 import com.m3u.smartphone.ui.material.components.mask.MaskCircleButton
 import com.m3u.smartphone.ui.material.components.mask.MaskPanel
 import com.m3u.smartphone.ui.material.components.mask.MaskState
+import com.m3u.smartphone.ui.material.components.spokenTime
 import com.m3u.smartphone.ui.material.effects.currentBackStackEntry
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import kotlinx.coroutines.delay
@@ -575,8 +576,8 @@ private fun SliderImpl(
     val spokenPosition = seekPosition ?: PlaybackProgress.position(spokenPercent.toFloat(), contentDuration)
     val progressState = stringResource(
         string.feat_channel_cd_progress_state,
-        ChannelMaskUtils.spokenTime(spokenPosition.toDuration(DurationUnit.MILLISECONDS)),
-        ChannelMaskUtils.spokenTime(contentDuration.toDuration(DurationUnit.MILLISECONDS)),
+        spokenTime(spokenPosition.toDuration(DurationUnit.MILLISECONDS)),
+        spokenTime(contentDuration.toDuration(DurationUnit.MILLISECONDS)),
         spokenPercent
     )
     Row(

@@ -109,6 +109,8 @@
     <string name="ui_state_favourite">Favorito</string>
     <string name="ui_action_refresh_episodes">Atualizar episódios</string>
     <string name="ui_action_watch_episode">Assistir episódio</string>
+    <string name="ui_watched">Assistido</string>
+    <string name="ui_watched_time">%1$s de %2$s • %3$d%%</string>
     <plurals name="tv_channel_count">
         <item quantity="one">%1$d canal</item>
         <item quantity="other">%1$d canais</item>

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,11 +33,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.m3u.core.foundation.wrapper.Resource
 import com.m3u.data.database.model.Channel
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import androidx.compose.material3.IconButton
 import com.m3u.core.foundation.components.CircularProgressIndicator
+import com.m3u.data.service.WatchProgress
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
 import com.m3u.i18n.R.string
@@ -45,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 fun EpisodesBottomSheet(
     series: Channel?,
     episodes: Resource<List<XtreamEpisodeInfo>>,
+    readProgress: suspend (Channel, List<XtreamEpisodeInfo>) -> Map<String, WatchProgress>,
     onRefresh: () -> Unit,
     onEpisodeClick: (XtreamEpisodeInfo) -> Unit,
     onDismissRequest: () -> Unit,
@@ -58,6 +65,20 @@ fun EpisodesBottomSheet(
     val loading = episodes == Resource.Loading
 
     LaunchedEffect(series) { currentOnRefresh() }
+
+    val currentReadProgress by rememberUpdatedState(readProgress)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val watched by produceState(emptyMap<String, WatchProgress>(), series, episodes, lifecycleOwner) {
+        val available = (episodes as? Resource.Success)?.data
+        if (series == null || available == null) {
+            value = emptyMap()
+            return@produceState
+        }
+        // Again on the way back from the player.
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            value = currentReadProgress(series, available)
+        }
+    }
 
     LaunchedEffect(episodes is Resource.Success) {
         if (loading) sheetState.partialExpand()
@@ -131,6 +152,7 @@ fun EpisodesBottomSheet(
                         items(episodes.data) { episode ->
                             XtreamEpisodeItem(
                                 episode = episode,
+                                progress = watched[episode.id],
                                 onClick = { onEpisodeClick(episode) },
                                 modifier = Modifier.padding(horizontal = spacing.medium)
                             )
@@ -149,6 +171,7 @@ fun EpisodesBottomSheet(
 @Composable
 private fun XtreamEpisodeItem(
     episode: XtreamEpisodeInfo,
+    progress: WatchProgress?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -186,6 +209,14 @@ private fun XtreamEpisodeItem(
                     text = episode.title.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium
                 )
+            },
+            supportingContent = progress?.let {
+                {
+                    Column(verticalArrangement = Arrangement.spacedBy(spacing.extraSmall)) {
+                        WatchedText(it)
+                        WatchedBar(it, Modifier.fillMaxWidth())
+                    }
+                }
             },
             modifier = Modifier.clickable(onClickLabel = stringResource(string.ui_action_watch_episode)) { onClick() }
         )

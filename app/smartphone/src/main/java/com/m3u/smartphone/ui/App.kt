@@ -104,6 +104,7 @@ import com.m3u.data.database.model.isVod
 import com.m3u.data.database.model.type
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.service.MediaCommand
+import com.m3u.data.service.WatchProgress
 import com.m3u.data.tv.model.RemoteDirection
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.channel.PlayerActivity
@@ -160,6 +161,7 @@ fun App(
         series = series,
         episodes = episodes,
         onSeries = { viewModel.series.value = it },
+        readEpisodeProgress = viewModel::getEpisodeProgress,
         onRefreshEpisodes = { viewModel.seriesReplay.value += 1 },
         isRemoteControlSheetVisible = viewModel.isConnectSheetVisible,
         remoteControlSheetValue = viewModel.remoteControlSheetValue,
@@ -188,6 +190,7 @@ private fun AppImpl(
     series: Channel?,
     episodes: Resource<List<XtreamEpisodeInfo>>,
     onSeries: (Channel?) -> Unit,
+    readEpisodeProgress: suspend (Channel, List<XtreamEpisodeInfo>) -> Map<String, WatchProgress>,
     onRefreshEpisodes: () -> Unit,
     isRemoteControlSheetVisible: Boolean,
     remoteControlSheetValue: RemoteControlSheetValue,
@@ -515,6 +518,7 @@ private fun AppImpl(
                     }
                 }
             },
+            readProgress = readEpisodeProgress,
             onRefresh = onRefreshEpisodes,
             onDismissRequest = { onSeries(null) },
         )

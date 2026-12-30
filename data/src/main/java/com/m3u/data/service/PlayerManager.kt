@@ -60,10 +60,15 @@ interface PlayerManager {
     val cwPosition: SharedFlow<Long>
     suspend fun onResetPlayback(channelUrl: String)
     suspend fun getCwPosition(channelUrl: String): Long
-    suspend fun setCwPosition(channelUrl: String, position: Long)
 
     /** Where to go on with a film, or with the current episode of a series; null when finished. */
-    suspend fun getContinuePosition(channel: Channel): Long?
+    suspend fun getContinueProgress(channel: Channel): WatchProgress?
+
+    /** The episodes that were started, by their id. */
+    suspend fun getEpisodeProgress(
+        series: Channel,
+        episodes: List<XtreamEpisodeInfo>,
+    ): Map<String, WatchProgress>
     suspend fun getCurrentEpisode(series: Channel): XtreamEpisodeInfo?
     suspend fun setCurrentEpisode(series: Channel, episode: XtreamEpisodeInfo?)
     suspend fun reloadThumbnail(channelUrl: String): Uri?

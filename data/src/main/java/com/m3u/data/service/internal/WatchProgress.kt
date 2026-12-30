@@ -3,6 +3,7 @@ package com.m3u.data.service.internal
 import android.content.Context
 import androidx.core.content.edit
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
+import com.m3u.data.service.WatchProgress
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -18,6 +19,22 @@ internal fun isNearEnd(positionMillis: Long, durationMillis: Long): Boolean {
     val shortest = minOf(MIN_CREDITS_MILLIS, durationMillis / 10)
     val credits = (durationMillis / 20).coerceIn(shortest, MAX_CREDITS_MILLIS)
     return durationMillis - positionMillis <= credits
+}
+
+/**
+ * Kept in one value, because the cache throws everything away when it is opened with more of them.
+ * What was stored before is the position alone.
+ */
+internal fun encodeProgress(progress: WatchProgress): String =
+    "${progress.position}/${progress.duration}/${progress.finished}"
+
+internal fun decodeProgress(stored: String?): WatchProgress {
+    val parts = stored.orEmpty().split('/')
+    return WatchProgress(
+        position = parts[0].toLongOrNull() ?: -1L,
+        duration = parts.getOrNull(1)?.toLongOrNull() ?: -1L,
+        finished = parts.getOrNull(2).toBoolean(),
+    )
 }
 
 /** Which episode of each series comes next. A series without one is not being watched. */

@@ -46,6 +46,7 @@ import com.m3u.data.repository.programme.withProgrammes
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.service.Messager
 import com.m3u.data.service.PlayerManager
+import com.m3u.data.service.WatchProgress
 import com.m3u.data.worker.SubscriptionWorker
 import com.m3u.data.worker.playlistWorkTag
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -398,6 +399,11 @@ class PlaylistViewModel @Inject constructor(
     suspend fun syncThumbnail(channelUrl: String): Uri? {
         return playerManager.syncThumbnail(channelUrl)
     }
+
+    suspend fun getEpisodeProgress(
+        series: Channel,
+        episodes: List<XtreamEpisodeInfo>,
+    ): Map<String, WatchProgress> = playerManager.getEpisodeProgress(series, episodes)
 
     val series = MutableStateFlow<Channel?>(null)
     val seriesReplay = MutableStateFlow(0)

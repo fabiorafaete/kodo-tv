@@ -28,6 +28,7 @@ import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.media.MediaRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.service.PlayerManager
+import com.m3u.data.service.WatchProgress
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -141,6 +142,11 @@ class FavoriteViewModel @Inject constructor(
             // don't lose
             started = SharingStarted.Lazily
         )
+
+    suspend fun getEpisodeProgress(
+        series: Channel,
+        episodes: List<XtreamEpisodeInfo>,
+    ): Map<String, WatchProgress> = playerManager.getEpisodeProgress(series, episodes)
 
     suspend fun getPlaylist(playlistUrl: String): Playlist? =
         playlistRepository.get(playlistUrl)

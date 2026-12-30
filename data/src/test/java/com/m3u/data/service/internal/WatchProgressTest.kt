@@ -1,5 +1,7 @@
 package com.m3u.data.service.internal
 
+import com.m3u.data.service.WatchProgress
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,5 +24,22 @@ class WatchProgressTest {
     @Test
     fun `an unknown duration never ends`() {
         assertFalse(isNearEnd(minutes(10.0), -1L))
+    }
+
+    @Test
+    fun `progress comes back as it was stored`() {
+        listOf(
+            WatchProgress(1_689_000L, 2_497_000L),
+            WatchProgress(-1L, 2_497_000L, finished = true),
+            WatchProgress(-1L),
+        ).forEach { assertEquals(it, decodeProgress(encodeProgress(it))) }
+    }
+
+    @Test
+    fun `a position stored by an older version is kept`() {
+        assertEquals(WatchProgress(1_689_000L), decodeProgress("1689000"))
+        assertEquals(WatchProgress(-1L), decodeProgress("-1"))
+        assertEquals(WatchProgress(-1L), decodeProgress(null))
+        assertEquals(WatchProgress(-1L), decodeProgress(""))
     }
 }

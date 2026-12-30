@@ -153,6 +153,7 @@ fun FavoriteRoute(
                 }
             }
         },
+        readProgress = viewModel::getEpisodeProgress,
         onRefresh = { series?.let { viewModel.seriesReplay.value += 1 } },
         onDismissRequest = { viewModel.series.value = null }
     )

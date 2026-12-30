@@ -44,18 +44,18 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.m3u.business.foryou.Recommend
 import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
-import com.m3u.core.foundation.ui.composableOf
 import com.m3u.core.foundation.util.basic.title
+import com.m3u.data.service.WatchProgress
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.material.brush.RecommendCardContainerBrush
 import com.m3u.smartphone.ui.material.components.FontFamilies
+import com.m3u.smartphone.ui.material.components.WatchedBar
+import com.m3u.smartphone.ui.material.components.WatchedText
 import com.m3u.smartphone.ui.material.components.createPremiumBrush
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.Duration.Companion.days
-import kotlin.time.DurationUnit
-import kotlin.time.toDuration
 
 @Composable
 internal fun RecommendItem(
@@ -108,6 +108,7 @@ private fun RecommendItemContent(
     cover: String,
     primaryContent: @Composable ColumnScope.() -> Unit,
     secondaryContent: (@Composable ColumnScope.() -> Unit)? = null,
+    progress: WatchProgress? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val context = LocalContext.current
@@ -164,6 +165,14 @@ private fun RecommendItemContent(
             LocalContentColor provides Color.White,
         ) {
             info()
+        }
+        progress?.let {
+            WatchedBar(
+                progress = it,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+            )
         }
     }
 }
@@ -237,15 +246,9 @@ private fun DiscoverContent(spec: Recommend.DiscoverSpec) {
 @Composable
 private fun CwContent(spec: Recommend.CwSpec) {
     val channel = spec.channel
-    val timezone = remember(spec.position) {
-        spec.position.toDuration(DurationUnit.MILLISECONDS).toComponents { h, m, s, _ ->
-            listOf(h, m, s)
-                .dropWhile { it.toInt() == 0 }
-                .joinToString(":") {
-                    if (it.toInt() >= 10) it.toString()
-                    else "0$it"
-                }
-        }
+    // Many providers repeat the name of the series, which the card already shows.
+    val episode = remember(spec.episode, channel.title) {
+        spec.episode?.removePrefix(channel.title)?.trim(' ', '-', ':')?.ifEmpty { spec.episode }
     }
     RecommendItemContent(
         cover = channel.cover.orEmpty(),
@@ -255,14 +258,21 @@ private fun CwContent(spec: Recommend.CwSpec) {
                 maxLines = 1
             )
         },
-        secondaryContent = composableOf<ColumnScope>(spec.position >= 0L) {
-            Text(
-                text = listOfNotNull(spec.episode, timezone)
-                    .filter { it.isNotEmpty() }
-                    .joinToString(" • "),
-                maxLines = 1
-            )
+        secondaryContent = {
+            Row(horizontalArrangement = Arrangement.spacedBy(LocalSpacing.current.small)) {
+                if (!episode.isNullOrEmpty()) {
+                    // A long title gives way to the time, not the other way round.
+                    Text(
+                        text = episode,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                WatchedText(spec.progress)
+            }
         },
+        progress = spec.progress,
         content = {
             Text(
                 text = channel.title,

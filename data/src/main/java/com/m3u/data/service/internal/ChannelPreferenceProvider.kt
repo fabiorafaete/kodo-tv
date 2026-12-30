@@ -3,6 +3,7 @@ package com.m3u.data.service.internal
 import android.net.Uri
 import androidx.core.net.toUri
 import com.jakewharton.disklrucache.DiskLruCache
+import com.m3u.data.service.WatchProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -22,8 +23,11 @@ internal class ChannelPreferenceProvider(
             val key = encodeKey(channelUrl)
             val snapshot = cache.get(key) ?: return@withContext null
             snapshot.use {
+                val progress = decodeProgress(it.getString(0))
                 ChannelPreference(
-                    cwPosition = it.getString(0)?.toLong() ?: -1L,
+                    cwPosition = progress.position,
+                    duration = progress.duration,
+                    finished = progress.finished,
                     mineType = it.getString(1)?.takeIf { it.isNotEmpty() },
                     thumbnail = it.getString(2)?.toUri()
                 )
@@ -39,7 +43,7 @@ internal class ChannelPreferenceProvider(
         runCatching {
             val key = encodeKey(channelUrl)
             val editor = cache.edit(key) ?: return@withContext
-            editor.set(0, value.cwPosition.toString())
+            editor.set(0, encodeProgress(WatchProgress(value.cwPosition, value.duration, value.finished)))
             editor.set(1, value.mineType.orEmpty())
             editor.set(2, value.thumbnail?.toString().orEmpty())
             editor.commit()
@@ -56,10 +60,14 @@ internal class ChannelPreferenceProvider(
 
 /**
  * @param cwPosition the continue watching position of the channel.
+ * @param duration how long the channel is, when it is known.
+ * @param finished whether it was watched to the end since it was last started over.
  * @param mineType the mine type of the channel.
  */
 internal data class ChannelPreference(
     val cwPosition: Long = -1L,
+    val duration: Long = -1L,
+    val finished: Boolean = false,
     val mineType: String? = null,
     val thumbnail: Uri? = null
 )

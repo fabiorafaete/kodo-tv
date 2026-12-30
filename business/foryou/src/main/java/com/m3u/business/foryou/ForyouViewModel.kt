@@ -15,6 +15,7 @@ import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.programme.ProgrammeRepository
 import com.m3u.data.service.PlayerManager
+import com.m3u.data.service.WatchProgress
 import com.m3u.data.worker.SubscriptionWorker
 import com.m3u.data.worker.playlistWorkTag
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -85,15 +86,16 @@ class ForyouViewModel @Inject constructor(
     ) { channels, continueItems, playedRecently ->
         val cwSpecs = continueItems
             .mapNotNull { ch ->
-                playerManager.getContinuePosition(ch)?.let { position ->
-                    Recommend.CwSpec(ch, position, playerManager.getCurrentEpisode(ch)?.title)
+                playerManager.getContinueProgress(ch)?.let { progress ->
+                    Recommend.CwSpec(ch, progress, playerManager.getCurrentEpisode(ch)?.title)
                 }
             }
             .take(MAX_CONTINUE_WATCHING)
         val fallbackCw = if (cwSpecs.isEmpty()) {
             playedRecently?.let {
-                val pos = playerManager.getCwPosition(it.url)
-                if (pos > 0L) listOf(Recommend.CwSpec(it, pos)) else emptyList()
+                playerManager.getContinueProgress(it)?.let { progress ->
+                    listOf(Recommend.CwSpec(it, progress, playerManager.getCurrentEpisode(it)?.title))
+                }
             }.orEmpty()
         } else {
             emptyList()
@@ -131,6 +133,11 @@ class ForyouViewModel @Inject constructor(
 
     suspend fun getCurrentEpisode(series: Channel): XtreamEpisodeInfo? =
         playerManager.getCurrentEpisode(series)
+
+    suspend fun getEpisodeProgress(
+        series: Channel,
+        episodes: List<XtreamEpisodeInfo>,
+    ): Map<String, WatchProgress> = playerManager.getEpisodeProgress(series, episodes)
 
     val query = MutableStateFlow<String>("")
 

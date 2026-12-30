@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.m3u.core.foundation.unit.DataUnit
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
+import com.m3u.data.service.WatchProgress
 
 @Immutable
 class Recommend(
@@ -30,7 +31,7 @@ class Recommend(
     @Immutable
     data class CwSpec(
         val channel: Channel,
-        val position: Long,
+        val progress: WatchProgress,
         /** Title of the episode to go on with, for a series. */
         val episode: String? = null,
     ) : Spec

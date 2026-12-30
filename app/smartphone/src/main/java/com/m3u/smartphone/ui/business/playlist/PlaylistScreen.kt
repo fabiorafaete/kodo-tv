@@ -269,6 +269,7 @@ internal fun PlaylistRoute(
                     }
                 }
             },
+            readProgress = viewModel::getEpisodeProgress,
             onRefresh = { viewModel.seriesReplay.value += 1 },
             onDismissRequest = {
                 viewModel.series.value = null
