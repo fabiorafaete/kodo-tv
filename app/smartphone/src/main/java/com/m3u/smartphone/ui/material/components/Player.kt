@@ -9,12 +9,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.m3u.core.foundation.architecture.preferences.ClipMode
+import com.m3u.core.foundation.ui.thenIf
 
 @Immutable
 data class PlayerState(
@@ -53,11 +55,12 @@ fun Player(
     keepsLastPicture: Boolean = false,
 ) {
     val player = state.player
-    val keepScreenOn = state.keepScreenOn
     val clipMode = state.clipMode
 
     AndroidView(
-        modifier = modifier,
+        // Not on the PlayerView: composed while the window is still attaching, it would join it
+        // with the flag already set, and Android only acts on the flag when it changes.
+        modifier = modifier.thenIf(state.keepScreenOn) { Modifier.keepScreenOn() },
         factory = { context ->
             PlayerView(context).apply {
                 useController = false
@@ -68,7 +71,6 @@ fun Player(
             view.apply {
                 setKeepContentOnPlayerReset(keepsLastPicture)
                 this.player = player
-                setKeepScreenOn(keepScreenOn)
                 resizeMode = when (clipMode) {
                     ClipMode.ADAPTIVE -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     ClipMode.CLIP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -79,7 +81,6 @@ fun Player(
         },
         onRelease = {
             it.player = null
-            it.keepScreenOn = false
         }
     )
 }
