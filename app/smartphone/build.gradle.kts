@@ -185,7 +185,10 @@ dependencies {
     // accompanist
     implementation(libs.google.accompanist.permissions)
     // performance
-    debugImplementation(libs.squareup.leakcanary)
+    // It freezes the app for seconds while it looks for leaks: ./gradlew assembleDebug -PleakCanary
+    if (providers.gradleProperty("leakCanary").isPresent) {
+        debugImplementation(libs.squareup.leakcanary)
+    }
     // other
     implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.constraintlayout.compose)
