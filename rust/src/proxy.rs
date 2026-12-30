@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::http_client::{build_http_client, fetch_playlist, send_again_if_lost};
 use crate::parser::rewrite_hls_playlist;
+use crate::steady;
 
 /// The first tries come quickly, as the previous video usually stops counting right away.
 const OPEN_RETRIES: [Duration; 4] = [
@@ -187,7 +188,7 @@ async fn open_patiently(
 
 /// Some servers answer an address without `.m3u8` with a playlist; it needs rewriting too.
 async fn pipe_or_playlist(
-    state: &AppState,
+    state: &Arc<AppState>,
     target_url: &str,
     user_agent: Option<&str>,
     headers: &HeaderMap,
@@ -195,6 +196,9 @@ async fn pipe_or_playlist(
     match open_delivering(state, target_url, user_agent, headers).await {
         Some((upstream, None)) if is_playlist(&upstream) => {
             playlist_response(upstream).await
+        }
+        Some((upstream, Some(first))) if steady::is_live(&upstream, &first) => {
+            live_response(state.clone(), target_url, user_agent, upstream, first)
         }
         Some((upstream, first)) => pipe_response(upstream, first),
         None => (StatusCode::BAD_GATEWAY, "Upstream stream failed").into_response(),
@@ -269,6 +273,28 @@ fn response_head(upstream: &reqwest::Response) -> axum::http::response::Builder 
         }
     }
     builder
+}
+
+fn live_response(
+    state: Arc<AppState>,
+    target_url: &str,
+    user_agent: Option<&str>,
+    upstream: reqwest::Response,
+    first: bytes::Bytes,
+) -> Response {
+    let builder = response_head(&upstream);
+    let (url, user_agent) = (target_url.to_string(), user_agent.map(str::to_string));
+    let channel = steady::channel(upstream, first, move || {
+        let (state, url, user_agent) = (state.clone(), url.clone(), user_agent.clone());
+        Box::pin(async move {
+            open_delivering(&state, &url, user_agent.as_deref(), &HeaderMap::new())
+                .await
+                .filter(|(upstream, first)| first.as_ref().is_some_and(|f| steady::is_live(upstream, f)))
+        })
+    });
+    builder
+        .body(Body::from_stream(channel))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 fn pipe_response(upstream: reqwest::Response, first: Option<bytes::Bytes>) -> Response {

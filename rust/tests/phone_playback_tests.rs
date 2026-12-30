@@ -111,3 +111,66 @@ async fn a_provider_that_never_answers_is_given_up_in_time() {
     assert!(started.elapsed() < Duration::from_secs(25));
     assert_eq!(asked.load(Ordering::SeqCst), 2, "once more in case the first was lost, then no more");
 }
+
+/// A minimal broadcast packet: a counter, and `n` to tell it apart.
+fn packet(n: u8) -> Vec<u8> {
+    let mut packet = vec![n; 188];
+    packet[..4].copy_from_slice(&[0x47, 0x01, 0x00, 0x10 | n & 15]);
+    packet
+}
+
+#[tokio::test]
+async fn a_channel_that_drops_goes_on_in_the_same_answer() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let video = phone_asks(Router::new().route("/live/1.ts", get(move || async move {
+        let turn = count.fetch_add(1, Ordering::SeqCst) as u8;
+        let sent = (0..8).map(move |n| Ok(packet(turn * 8 + n)));
+        let end = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Err(std::io::Error::other("dropped"))
+        });
+        axum::body::Body::from_stream(futures_util::StreamExt::chain(futures_util::stream::iter(sent), end))
+    })))
+    .await;
+    let all = video.bytes().await.unwrap();
+    let seen: Vec<u8> = all.chunks(188).filter(|p| p[1] == 1).map(|p| p[187]).collect();
+    assert!(seen.starts_with(&(0..16).collect::<Vec<_>>()), "{seen:?}");
+    assert_eq!(asked.load(Ordering::SeqCst), 3, "given up once it only drops");
+}
+
+#[tokio::test]
+async fn a_channel_off_the_air_ends_at_once() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let video = phone_asks(Router::new().route("/live/1.ts", get(move || async move {
+        count.fetch_add(1, Ordering::SeqCst);
+        let sent = (0..8).map(|n| Ok::<_, std::io::Error>(packet(n)));
+        axum::body::Body::from_stream(futures_util::stream::iter(sent))
+    })))
+    .await;
+    assert_eq!(video.bytes().await.unwrap().len(), 8 * 188);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_silent_channel_is_opened_again_while_the_player_is_kept_waiting() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let video = phone_asks(Router::new().route("/live/1.ts", get(move || async move {
+        let turn = count.fetch_add(1, Ordering::SeqCst) as u8;
+        let sent = futures_util::stream::iter((0..8).map(move |n| Ok::<_, std::io::Error>(packet(turn * 8 + n))));
+        axum::body::Body::from_stream(futures_util::StreamExt::chain(sent, futures_util::stream::pending()))
+    })))
+    .await;
+    let mut parts = video.bytes_stream();
+    let mut all = Vec::new();
+    let reading = async {
+        while !all.chunks(188).any(|p: &[u8]| p.len() == 188 && p[1] == 1 && p[187] == 15) {
+            all.extend(futures_util::StreamExt::next(&mut parts).await.unwrap().unwrap());
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(22), reading).await.expect("opened again");
+    assert_eq!(all.len() % 188, 0);
+    assert!(all.chunks(188).any(|p| p[1..3] == [0x1F, 0xFF]), "told that the channel goes on");
+}

@@ -5,7 +5,7 @@
 
 mod cast;
 mod dlna;
-mod feed;
+pub(crate) mod feed;
 mod files;
 mod lan;
 mod mp4;

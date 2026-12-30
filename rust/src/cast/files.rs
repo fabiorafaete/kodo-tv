@@ -26,6 +26,7 @@ use super::server::{watched, TvFile};
 use super::NET;
 use crate::http_client::{build_http_client, send_again_if_lost};
 use crate::parser::resolve_url;
+use crate::steady::{Timeline, STALLED};
 
 /// Providers refuse for a moment while the previous video still counts as open.
 const OPEN_AGAIN: [Duration; 4] =
@@ -41,7 +42,6 @@ const FIRST_BYTE: Duration = Duration::from_secs(30);
 const IN_LINE: Duration = Duration::from_secs(1);
 /// Shorter than what the phone holds, so a reconnection goes unnoticed.
 const STALL: Duration = Duration::from_secs(8);
-const LIVE_STALL: Duration = Duration::from_secs(10);
 const TRIES: u32 = 5;
 /// The longest wait between two turns, in tenths of a second.
 const TURN: u32 = 8;
@@ -610,6 +610,7 @@ impl LiveFile {
 async fn fill_live(core: Arc<Core>, source: Arc<Source>, url: String, packets: bool, mut open: Option<(Response, Bytes)>) {
     let mut patience = Patience::new();
     let mut cutter = Packets::default();
+    let mut line = Timeline::default();
     loop {
         let mut first = None;
         let response = match open.take() {
@@ -629,9 +630,9 @@ async fn fill_live(core: Arc<Core>, source: Arc<Source>, url: String, packets: b
                         _ => break,
                     },
                 };
-                core.push(if packets { cutter.whole(&chunk) } else { chunk });
+                core.push(if packets { line.pass(&cutter.whole(&chunk)).into() } else { chunk });
                 patience.worked(&source);
-                wait = LIVE_STALL;
+                wait = STALLED;
                 core.room().await;
             }
         }
@@ -639,6 +640,7 @@ async fn fill_live(core: Arc<Core>, source: Arc<Source>, url: String, packets: b
             return; // only MPEG-TS can be joined
         }
         cutter.cut();
+        core.push(line.reconnected().into());
         if !patience.failed(&source, OFF_AIR).await {
             return;
         }
@@ -648,6 +650,7 @@ async fn fill_live(core: Arc<Core>, source: Arc<Source>, url: String, packets: b
 async fn fill_from_list(core: Arc<Core>, source: Arc<Source>, url: String) {
     let mut patience = Patience::new();
     let mut sent: HashSet<String> = HashSet::new();
+    let mut line = Timeline::default();
     loop {
         let Ok((at, text)) = text(&url, &source).await else {
             if !patience.failed(&source, OFF_AIR).await {
@@ -665,7 +668,7 @@ async fn fill_from_list(core: Arc<Core>, source: Arc<Source>, url: String) {
             }
             news = true;
             core.room().await;
-            if send_piece(&core, &source, piece).await {
+            if send_piece(&core, &source, &mut line, piece).await {
                 patience.worked(&source);
             } else if !patience.failed(&source, OFF_AIR).await {
                 return;
@@ -680,7 +683,7 @@ async fn fill_from_list(core: Arc<Core>, source: Arc<Source>, url: String) {
 }
 
 /// A piece missing is a jump in the picture: it is asked for again, and what was sent is not repeated.
-async fn send_piece(core: &Core, source: &Source, piece: &str) -> bool {
+async fn send_piece(core: &Core, source: &Source, line: &mut Timeline, piece: &str) -> bool {
     let mut sent = 0;
     let mut cutter = Packets::default();
     for attempt in 0..3u64 {
@@ -692,12 +695,12 @@ async fn send_piece(core: &Core, source: &Source, piece: &str) -> bool {
         };
         let mut skip = sent;
         loop {
-            match tokio::time::timeout(LIVE_STALL, r.chunk()).await {
+            match tokio::time::timeout(STALLED, r.chunk()).await {
                 Ok(Ok(Some(chunk))) if skip >= chunk.len() => skip -= chunk.len(),
                 Ok(Ok(Some(chunk))) => {
                     let news = chunk.slice(std::mem::take(&mut skip)..);
                     sent += news.len();
-                    core.push(cutter.whole(&news));
+                    core.push(line.pass(&cutter.whole(&news)).into());
                 }
                 Ok(Ok(None)) => return true,
                 _ => break,
