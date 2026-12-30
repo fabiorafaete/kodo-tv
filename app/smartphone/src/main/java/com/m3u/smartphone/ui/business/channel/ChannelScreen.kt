@@ -391,6 +391,8 @@ private fun ChannelPlayer(
         )
         Player(
             state = state,
+            // Behind an error, or with the picture on the TV, it would pass for what is on.
+            keepsLastPicture = !isMirrored && tvName == null && playerState.playerError == null,
             modifier = Modifier
                 .fillMaxWidth()
                 .align { size: IntSize, space: IntSize, _ ->

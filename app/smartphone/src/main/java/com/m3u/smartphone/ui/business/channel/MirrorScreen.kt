@@ -150,6 +150,8 @@ private class VideoPresentation(context: Context, display: Display) : Presentati
     }
 
     fun render(state: PlayerState) {
+        // Between two videos the last picture stays; behind an error it would pass for what is on.
+        playerView.setKeepContentOnPlayerReset(state.playerError == null)
         playerView.player = state.player
         val error = state.playerError
         message.text = error?.let {

@@ -48,7 +48,9 @@ fun rememberPlayerState(
 @Composable
 fun Player(
     state: PlayerState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Whether the last picture stays while one video gives way to another, instead of a black screen. */
+    keepsLastPicture: Boolean = false,
 ) {
     val player = state.player
     val keepScreenOn = state.keepScreenOn
@@ -64,6 +66,7 @@ fun Player(
         },
         update = { view ->
             view.apply {
+                setKeepContentOnPlayerReset(keepsLastPicture)
                 this.player = player
                 setKeepScreenOn(keepScreenOn)
                 resizeMode = when (clipMode) {
