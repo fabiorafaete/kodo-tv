@@ -5,7 +5,6 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
-import com.m3u.core.foundation.util.basic.letIf
 import com.m3u.data.api.OkhttpClient
 import com.m3u.data.database.M3UDatabase
 import com.m3u.data.database.dao.ChannelDao
@@ -16,7 +15,8 @@ import com.m3u.data.database.model.ProgrammeRange
 import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
 import com.m3u.data.parser.epg.EpgParser
 import com.m3u.data.parser.epg.EpgProgramme
-import com.m3u.data.parser.epg.toProgramme
+import com.m3u.data.parser.epg.toProgrammeOrNull
+import com.m3u.data.parser.epg.unzippedIfNeeded
 import com.m3u.data.repository.BoundedJsonlRecordStaging
 import com.m3u.data.repository.playlist.EpgDataMaintenanceCoordinator
 import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
@@ -24,7 +24,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.zip.GZIPInputStream
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -39,6 +38,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -117,7 +117,7 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
                 ownerPlaylistUrls = ownerPlaylistUrls,
                 epgUrls = epgUrls,
                 ignoreCache = ignoreCache,
-                onProgramme = { count -> send(count) },
+                onProgress = { count -> send(count) },
             ).collect {}
         }
     }
@@ -163,7 +163,7 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
         ownerPlaylistUrls: List<String>,
         epgUrls: List<String>,
         ignoreCache: Boolean,
-        onProgramme: suspend (Int) -> Unit,
+        onProgress: suspend (Int) -> Unit,
     ): Flow<Unit> = channelFlow {
         val now = Clock.System.now().toEpochMilliseconds()
         val count = AtomicInteger()
@@ -188,7 +188,9 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
                         val staging = stageProgrammes(
                             epgUrl = epgUrl,
                             onProgramme = {
-                                onProgramme(count.incrementAndGet())
+                                // Whoever hears of it updates a notification, far slower than reading.
+                                val read = count.incrementAndGet()
+                                if (read % EPG_PROGRESS_STEP == 0) onProgress(read)
                             },
                         )
                         try {
@@ -210,6 +212,7 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
             }
         }
         jobs.awaitAll()
+        count.get().takeIf { it % EPG_PROGRESS_STEP != 0 }?.let { onProgress(it) }
     }
 
     private suspend fun stageProgrammes(
@@ -229,7 +232,7 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
         return try {
             withContext(Dispatchers.IO) {
                 downloadProgrammes(epgUrl)
-                    .map { it.toProgramme(epgUrl) }
+                    .mapNotNull { it.toProgrammeOrNull(epgUrl) }
                     .collect { programme ->
                         staging.append(programme)
                         onProgramme()
@@ -253,15 +256,9 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
             if (!response.isSuccessful) {
                 throw IOException("EPG request failed with HTTP ${response.code}")
             }
-            val url = response.request.url
-            val contentType = response.header("Content-Type").orEmpty()
-            val isGzip = "gzip" in contentType ||
-                // Some servers return a generic or incorrect MIME type.
-                url.pathSegments.lastOrNull()?.endsWith(".gz") == true
-
             response.body
                 .byteStream()
-                .letIf(isGzip) { GZIPInputStream(it).buffered() }
+                .unzippedIfNeeded()
                 .use { input ->
                     epgParser
                         .readProgrammes(input)
@@ -295,6 +292,7 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
 
     private companion object {
         const val EPG_INSERT_BATCH_SIZE = 1_000
+        const val EPG_PROGRESS_STEP = 1_000
         const val EPG_STAGING_DIRECTORY = "epg-import-staging"
         val EPG_STAGING_LIMITS = BoundedJsonlRecordStaging.Limits(
             maximumRecords = 1_000_000,

@@ -1,7 +1,7 @@
 //! What becomes of the lists that providers send.
 
-use smart_iptv_core::models::ContentKind;
-use smart_iptv_core::parser::{parse_m3u, parse_xtream_categories, parse_xtream_live, parse_xtream_vod};
+use smart_iptv_core::models::{ContentKind, ParsedCatalog};
+use smart_iptv_core::parser::{parse_m3u, parse_xtream_categories, parse_xtream_live, parse_xtream_vod, write_catalog_delta_tsv};
 
 #[test]
 fn parses_m3u_with_logos_categories_and_numbers() {
@@ -45,6 +45,44 @@ fn parses_xtream_live_vod_and_handles_invalid_json() {
     );
 
     assert!(parse_xtream_live("not-json", "http://x", "u", "p", &[]).is_err());
+}
+
+#[test]
+fn channels_reach_the_app_by_the_name_the_guide_gives_them() {
+    let live = parse_xtream_live(
+        r#"[{"name":"A&E HD","stream_id":293,"epg_channel_id":"AE.br"},
+            {"name":"A&E SD","stream_id":294,"epg_channel_id":"AE.br"},
+            {"name":24,"stream_id":295,"epg_channel_id":null}]"#,
+        "http://iptv.local", "u", "p", &[],
+    )
+    .unwrap();
+    let catalog = ParsedCatalog { categories: vec![], channels: live, movies: vec![], series: vec![] };
+    let dir = std::env::temp_dir().join(format!("kodo_guide_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (manifest, out) = (dir.join("m"), dir.join("o"));
+    write_catalog_delta_tsv(&catalog, "http://iptv.local", "u", "p", manifest.to_str().unwrap(), out.to_str().unwrap()).unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+
+    // Who already has the list gets a guide that changed, and nothing when nothing did.
+    let sync = |catalog: &ParsedCatalog| {
+        write_catalog_delta_tsv(catalog, "http://iptv.local", "u", "p", manifest.to_str().unwrap(), out.to_str().unwrap()).unwrap();
+        std::fs::read_to_string(&out).unwrap().lines().count()
+    };
+    assert_eq!(sync(&catalog), 0);
+    let mut renamed = catalog.clone();
+    renamed.channels[0].epg_id = Some("AE.us".to_string());
+    assert_eq!(sync(&renamed), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let ends: Vec<_> = text.lines().map(|l| l.split('\t').collect::<Vec<_>>()).map(|p| (p[3].to_string(), p[6].to_string())).collect();
+    let wanted = [("A&E HD", "AE.br"), ("A&E SD", "AE.br"), ("24", "")];
+    assert_eq!(ends, wanted.map(|(name, guide)| (name.to_string(), guide.to_string())));
+}
+
+#[test]
+fn names_made_of_digits_are_kept() {
+    let cats = parse_xtream_categories(r#"[{"category_id":1,"category_name":2024}]"#, ContentKind::Movie).unwrap();
+    let vod = parse_xtream_vod(r#"[{"name":1917,"stream_id":5,"category_id":1}]"#, "http://h", "u", "p", &cats).unwrap();
+    assert_eq!((vod[0].name.as_str(), vod[0].category_name.as_str()), ("1917", "2024"));
 }
 
 #[tokio::test]

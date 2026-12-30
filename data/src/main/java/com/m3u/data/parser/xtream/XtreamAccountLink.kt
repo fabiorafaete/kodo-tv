@@ -5,15 +5,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * The account behind a panel's own playlist link, such as
- * `http://host/get.php?username=u&password=p&type=m3u_plus`, or null for any other link.
+ * `http://host/get.php?username=u&password=p&type=m3u_plus`, or behind the address of its API, which is
+ * what the app itself copies for an account. Null for any other link.
  */
 internal fun String.toXtreamAccountOrNull(): XtreamInput? {
     val url = trim().toHttpUrlOrNull() ?: return null
-    if (!url.pathSegments.last().equals("get.php", ignoreCase = true)) return null
+    if (url.pathSegments.last().lowercase() !in ACCOUNT_PAGES) return null
     val username = url.queryParameter("username")?.takeIf(String::isNotBlank) ?: return null
     val password = url.queryParameter("password")?.takeIf(String::isNotBlank) ?: return null
     return XtreamInput(basicUrl = url.origin(), username = username, password = password)
 }
+
+/** The API of a panel never answers with a playlist, even when it was once saved as one. */
+internal fun String.isXtreamApiLink(): Boolean =
+    trim().toHttpUrlOrNull()?.pathSegments?.last().equals(API_PAGE, ignoreCase = true)
+
+private const val API_PAGE = "player_api.php"
+private val ACCOUNT_PAGES = setOf("get.php", API_PAGE)
 
 /** Keeps only the server of an address, because people also paste the whole link there. */
 internal fun String.toXtreamServer(): String = trim().toHttpUrlOrNull()?.origin() ?: this

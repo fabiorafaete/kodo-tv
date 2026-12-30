@@ -255,11 +255,17 @@ interface ChannelDao {
         relationId: String?,
     ): Int
 
+    @Query("UPDATE streams SET relation_id = :relationId WHERE id = :id")
+    suspend fun updateRelationId(id: Int, relationId: String?)
+
     @Query("SELECT relation_id FROM streams WHERE relation_id IS NOT NULL AND playlist_url IN (:playlistUrls) AND (favourite = 1 OR hidden = 1)")
     suspend fun getFavOrHiddenRelationIdsByPlaylistUrl(vararg playlistUrls: String): List<String>
 
     @Query("SELECT url FROM streams WHERE relation_id IS NULL AND playlist_url IN (:playlistUrls) AND (favourite = 1 OR hidden = 1)")
     suspend fun getFavOrHiddenUrlsByPlaylistUrlNotContainsRelationId(vararg playlistUrls: String): List<String>
+
+    @Query("SELECT url FROM streams WHERE playlist_url = :playlistUrl AND (favourite = 1 OR hidden = 1)")
+    suspend fun getFavOrHiddenUrlsByPlaylistUrl(playlistUrl: String): List<String>
 
     @Query("SELECT * FROM streams WHERE seen != 0 ORDER BY seen DESC LIMIT 1")
     suspend fun getPlayedRecently(): Channel?

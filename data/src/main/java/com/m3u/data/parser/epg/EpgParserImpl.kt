@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import org.xmlpull.v1.XmlPullParser
+import java.io.EOFException
 import java.io.InputStream
 import javax.inject.Inject
 
@@ -16,13 +17,13 @@ internal class EpgParserImpl @Inject constructor(
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(input, null)
         with(parser) {
-            while (name != "tv") next()
-            while (next() != XmlPullParser.END_TAG) {
+            while (name != "tv") nextInside()
+            while (nextInside() != XmlPullParser.END_TAG) {
                 if (eventType != XmlPullParser.START_TAG) continue
                 when (name) {
                     "programme" -> {
                         val programme = readProgramme()
-                        send(programme)
+                        if (programme != null) send(programme)
                     }
 
                     else -> skip()
@@ -33,16 +34,21 @@ internal class EpgParserImpl @Inject constructor(
         .flowOn(Dispatchers.Default)
 
     private val ns: String? = null
-    private fun XmlPullParser.readProgramme(): EpgProgramme {
+    /** An answer that ends early would otherwise be waited for without end. */
+    private fun XmlPullParser.nextInside(): Int = next().also { event ->
+        if (event == XmlPullParser.END_DOCUMENT) throw EOFException("The guide is not complete")
+    }
+
+    private fun XmlPullParser.readProgramme(): EpgProgramme? {
         require(XmlPullParser.START_TAG, ns, "programme")
         val start = getAttributeValue(null, "start")
         val stop = getAttributeValue(null, "stop")
-        val channel = getAttributeValue(null, "channel")
+        val channel: String? = getAttributeValue(null, "channel")
         var title: String? = null
         var desc: String? = null
         val categories = mutableListOf<String>()
         var icon: String? = null
-        while (next() != XmlPullParser.END_TAG) {
+        while (nextInside() != XmlPullParser.END_TAG) {
             if (eventType != XmlPullParser.START_TAG) continue
             when (name) {
                 "title" -> title = readTitle()
@@ -53,6 +59,7 @@ internal class EpgParserImpl @Inject constructor(
             }
         }
         require(XmlPullParser.END_TAG, ns, "programme")
+        channel ?: return null
         return EpgProgramme(
             start = start,
             stop = stop,
@@ -68,7 +75,7 @@ internal class EpgParserImpl @Inject constructor(
         check(eventType == XmlPullParser.START_TAG)
         var depth = 1
         while (depth != 0) {
-            when (next()) {
+            when (nextInside()) {
                 XmlPullParser.END_TAG -> depth--
                 XmlPullParser.START_TAG -> depth++
             }

@@ -25,6 +25,7 @@ import androidx.work.workDataOf
 import com.m3u.data.R
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.parser.xtream.XtreamInput
+import com.m3u.data.parser.xtream.isXtreamApiLink
 import com.m3u.data.parser.xtream.toXtreamServer
 import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
 import com.m3u.data.repository.playlist.PlaylistRepository
@@ -120,7 +121,7 @@ class SubscriptionWorker @AssistedInject constructor(
                                 notificationManager.notify(notificationId, notification)
                             }
                             // A playlist already imported as M3U stays M3U, with its favourites.
-                            val account = if (playlistRepository.get(url) == null) {
+                            val account = if (url.isXtreamApiLink() || playlistRepository.get(url) == null) {
                                 playlistRepository.findXtreamAccount(url)
                             } else {
                                 null
@@ -168,6 +169,8 @@ class SubscriptionWorker @AssistedInject constructor(
                             notificationManager.notify(notificationId, notification)
                         }
                         .collect()
+                    // The last count would stay there, looking like a download that never ends.
+                    notificationManager.cancel(notificationId)
                     Result.success()
                 } catch (cancelled: CancellationException) {
                     throw cancelled

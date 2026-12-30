@@ -25,6 +25,9 @@ pub struct Channel {
     pub logo_url: Option<String>,
     pub stream_url: String,
     pub epg_now: Option<String>,
+    /// What the guide calls this channel. The several qualities of one channel share it.
+    #[serde(default)]
+    pub epg_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

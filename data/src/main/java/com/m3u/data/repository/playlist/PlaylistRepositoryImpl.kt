@@ -244,7 +244,13 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         val accountFinder = XtreamAccountFinder()
         val stagedChannels = flow {
             openM3uInputOrThrow(inputUrl).use { input ->
+                var isFirst = true
                 m3uParser.parse(input.buffered()).collect { parsed ->
+                    // A page or the answer of an API would become a channel that never plays.
+                    if (isFirst && parsed.url.firstOrNull() in NOT_AN_ADDRESS) {
+                        throw IOException("The address did not answer with a playlist")
+                    }
+                    isFirst = false
                     accountFinder.see(parsed.url)
                     emit(
                         StagedChannel(
@@ -451,9 +457,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                                 PlaylistStrategy.ALL -> emptyMap()
                                 PlaylistStrategy.KEEP ->
                                     requiredPlaylistUrls.associateWith { url ->
-                                        channelDao
-                                            .getFavOrHiddenRelationIdsByPlaylistUrl(url)
-                                            .toHashSet()
+                                        preservedXtreamIds(url, isLive = url == livePlaylistUrl)
                                     }
                                 else -> emptyMap()
                             }
@@ -561,7 +565,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                                             val preserved = playlistStrategy == PlaylistStrategy.KEEP &&
                                                 isXtreamRelationPreserved(
                                                     playlistUrl = targetPlaylistUrl,
-                                                    relationId = relId,
+                                                    relationId = if (kind == "live") effectiveUrl.xtreamStreamId() else relId,
                                                     preservedRelationIdsByPlaylistUrl = favOrHiddenRelationIdsByPlaylistUrl,
                                                 )
                                             if (!preserved) {
@@ -676,9 +680,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             PlaylistStrategy.KEEP ->
                                 requiredPlaylistUrls
                                     .associateWith { playlistUrl ->
-                                        channelDao
-                                            .getFavOrHiddenRelationIdsByPlaylistUrl(playlistUrl)
-                                            .toHashSet()
+                                        preservedXtreamIds(playlistUrl, isLive = playlistUrl == livePlaylistUrl)
                                     }
                             else -> emptyMap()
                         }
@@ -689,7 +691,20 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                         deleteChannelsForImport(playlist.url, playlistStrategy)
                         playlistDao.insertOrReplace(playlist)
                     }
+                    // What the person marked stays as it is, but still has to find its guide.
+                    val keptLives = if (requiredLives && playlistStrategy == PlaylistStrategy.KEEP) {
+                        channelDao.getChannelUrls(livePlaylistUrl)
+                            .groupBy({ it.url.xtreamStreamId() }, { it.id })
+                    } else {
+                        emptyMap()
+                    }
                     staging.forEachBatch(BUFFER_XTREAM_CAPACITY) { staged ->
+                        staged.forEach { record ->
+                            if (record.channel.playlistUrl != livePlaylistUrl) return@forEach
+                            keptLives[record.preservationRelationId].orEmpty().forEach { id ->
+                                channelDao.updateRelationId(id, record.channel.relationId)
+                            }
+                        }
                         val channelsToInsert = staged
                             .asSequence()
                             .filterNot { record ->
@@ -786,6 +801,16 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 channelDao.deleteByPlaylistUrlIgnoreFavOrHidden(playlistUrl)
         }
     }
+
+    /** What the person marked, by the provider's own numbers. */
+    private suspend fun preservedXtreamIds(playlistUrl: String, isLive: Boolean): Set<String> =
+        if (isLive) {
+            // The relation of a channel is its guide, which its several qualities share.
+            channelDao.getFavOrHiddenUrlsByPlaylistUrl(playlistUrl)
+                .mapTo(HashSet()) { it.xtreamStreamId() }
+        } else {
+            channelDao.getFavOrHiddenRelationIdsByPlaylistUrl(playlistUrl).toHashSet()
+        }
 
     private suspend fun currentXtreamPlaylist(
         title: String,
@@ -1749,6 +1774,12 @@ internal fun <T> seasonsInOrder(episodesBySeason: Map<String, List<T>>): List<T>
     .entries
     .sortedBy { (season, _) -> season.toIntOrNull() ?: Int.MAX_VALUE }
     .flatMap { (_, episodes) -> episodes }
+
+/** How JSON and web pages begin. */
+private val NOT_AN_ADDRESS = setOf('{', '[', '<')
+
+/** The number in `http://host/live/user/password/293.ts`, whatever the format asked for. */
+internal fun String.xtreamStreamId(): String = substringAfterLast('/').substringBefore('.')
 
 internal fun isXtreamRelationPreserved(
     playlistUrl: String,

@@ -2,7 +2,9 @@ package com.m3u.data.parser.xtream
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class XtreamAccountLinkTest {
     @Test
@@ -16,6 +18,15 @@ class XtreamAccountLinkTest {
             "https://tv.example.com:8443",
             " https://tv.example.com:8443/get.php?username=u&password=p ".toXtreamAccountOrNull()?.basicUrl,
         )
+    }
+
+    @Test
+    fun `reads the address the app copies for an account`() {
+        val copied = XtreamInput.encodeToPlaylistUrl(XtreamInput("http://tv.example.com:8080", "user", "p&ss", "live"))
+        assertEquals(XtreamInput("http://tv.example.com:8080", "user", "p&ss"), copied.toXtreamAccountOrNull())
+        assertTrue(copied.isXtreamApiLink())
+        assertFalse("http://tv.example.com/get.php?username=u&password=p".isXtreamApiLink())
+        assertFalse("content://files/list.m3u".isXtreamApiLink())
     }
 
     @Test

@@ -54,6 +54,7 @@ pub fn parse_m3u(content: &str) -> ParsedCatalog {
                 logo_url: pending_logo.take().filter(|s| !s.is_empty()),
                 stream_url: line.to_string(),
                 epg_now: None,
+                epg_id: None,
             });
         }
     }
@@ -92,6 +93,7 @@ pub fn parse_xtream_live(
             logo_url: common.image_url,
             stream_url: format!("{base}/live/{username}/{password}/{}.m3u8", common.stream_id),
             epg_now: None,
+            epg_id: value_as_string(&item["epg_channel_id"]),
         });
     }
 
@@ -148,12 +150,7 @@ pub fn parse_xtream_series(
 
     for (idx, item) in raw.iter().enumerate() {
         let series_id = value_as_string(&item["series_id"]).unwrap_or_else(|| (idx + 1).to_string());
-        let name = item["name"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Série")
-            .to_string();
+        let name = value_as_string(&item["name"]).unwrap_or_else(|| "Série".to_string());
         let category_id = value_as_string(&item["category_id"]).unwrap_or_else(|| "0".to_string());
         let category_name = cat_map
             .get(category_id.as_str())
@@ -187,9 +184,12 @@ pub async fn fetch_and_parse_xtream(
     password: &str,
 ) -> Result<ParsedCatalog, String> {
     let base = base_url.trim_end_matches('/');
-    let api = |action: &str| {
-        format!("{base}/player_api.php?username={username}&password={password}&action={action}")
-    };
+    // A password may have symbols that mean something in an address.
+    let login = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("username", username)
+        .append_pair("password", password)
+        .finish();
+    let api = |action: &str| format!("{base}/player_api.php?{login}&action={action}");
 
     let u_live_cats = api("get_live_categories");
     let u_vod_cats = api("get_vod_categories");
@@ -273,12 +273,8 @@ fn extract_xtream_common(
     default_cat: &str,
 ) -> XtreamCommon {
     let stream_id = value_as_string(&item["stream_id"]).unwrap_or_else(|| (idx + 1).to_string());
-    let name = item["name"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(default_name)
-        .to_string();
+    // Some providers send a name such as "1917" as a number.
+    let name = value_as_string(&item["name"]).unwrap_or_else(|| default_name.to_string());
     let category_id = value_as_string(&item["category_id"]).unwrap_or_else(|| "0".to_string());
     let category_name = cat_map
         .get(category_id.as_str())
@@ -308,11 +304,11 @@ pub fn parse_xtream_categories(json: &str, kind: ContentKind) -> Result<Vec<Cate
     for item in raw {
         if let (Some(id), Some(name)) = (
             value_as_string(&item["category_id"]),
-            item["category_name"].as_str().map(str::trim).filter(|s| !s.is_empty()),
+            value_as_string(&item["category_name"]),
         ) {
             out.push(Category {
                 id,
-                name: name.to_string(),
+                name,
                 kind,
             });
         }
@@ -563,7 +559,12 @@ pub fn write_catalog_delta_tsv(
         let cover_s = sanitize_tsv(cover);
         let url_s = sanitize_tsv(url_key);
         let rel_s = sanitize_tsv(rel);
-        let hash = fnv1a_64(&[&cat_s, &name_s, &cover_s]);
+        // Films and series are found by their address, and a new hash would write them all again.
+        let hash = if kind == "live" {
+            fnv1a_64(&[&cat_s, &name_s, &cover_s, &rel_s])
+        } else {
+            fnv1a_64(&[&cat_s, &name_s, &cover_s])
+        };
         writeln!(man, "{kind}\t{url_s}\t{hash:016x}")?;
         let key = (kind.to_string(), url_s.clone());
         if previous.remove(&key) == Some(hash) {
@@ -576,7 +577,8 @@ pub fn write_catalog_delta_tsv(
     };
 
     for ch in &catalog.channels {
-        let rel = ch.id.strip_prefix("xt_live_").unwrap_or(&ch.id);
+        // The guide knows the channel by this, and not by the number of its stream.
+        let rel = ch.epg_id.as_deref().unwrap_or("");
         process(
             "live",
             &ch.category_name,
@@ -684,6 +686,7 @@ mod delta_tests {
                 logo_url: None,
                 stream_url: "http://srv/live/u/p/1.m3u8".to_string(),
                 epg_now: None,
+                epg_id: Some("canal1.br".to_string()),
             }],
             movies,
             series: vec![SeriesItem {
@@ -723,7 +726,7 @@ mod delta_tests {
         assert_eq!(s3.deletes, 1);
         assert_eq!(s3.unchanged, 2);
         let delta_text = std::fs::read_to_string(&out).unwrap();
-        assert!(delta_text.contains("U\tlive\tAbertos\tCanal 1 HD\t\thttp://srv/live/u/p/1.m3u8\t1"));
+        assert!(delta_text.contains("U\tlive\tAbertos\tCanal 1 HD\t\thttp://srv/live/u/p/1.m3u8\tcanal1.br"));
         assert!(delta_text.contains("D\tvod\thttp://srv/movie/u/p/11.mp4"));
 
         // 4. Films did not come this time -> they stay, and nothing changes when they are back
