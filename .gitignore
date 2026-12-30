@@ -17,6 +17,7 @@ __pycache__/
 !/.idea/icon.png
 !/.idea/runConfigurations/
 /.claude/settings.local.json
+/.claude/worktrees/
 
 # Private keys never go to the repository. The public one is in config/.
 *.jks
