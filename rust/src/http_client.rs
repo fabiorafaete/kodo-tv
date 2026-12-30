@@ -17,7 +17,7 @@ pub fn build_http_client() -> Client {
         .tcp_keepalive(Duration::from_secs(30))
         // Servers that work take connections in under a second. Some of a provider's now and then do not,
         // and asking again leads to another one.
-        .connect_timeout(Duration::from_secs(4))
+        .connect_timeout(Duration::from_secs(2))
         .read_timeout(Duration::from_secs(30))
         // The same name the phone's own player uses, so providers treat both alike.
         .user_agent("KodoTV/1.0")

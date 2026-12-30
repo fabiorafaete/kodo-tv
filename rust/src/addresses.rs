@@ -13,7 +13,7 @@ use reqwest::{Response, StatusCode};
 const LIFETIME: Duration = Duration::from_secs(60 * 60);
 const MOST: usize = 32;
 /// The one that has the file answers at once. Past this, it is better to ask the provider again.
-pub const ANSWER_LIMIT: Duration = Duration::from_secs(4);
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
 /// The phone's own player and the TV share them, as a video often goes from one to the other.
 pub static ADDRESSES: Lazy<Addresses> = Lazy::new(Addresses::default);
