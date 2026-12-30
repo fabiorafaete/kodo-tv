@@ -36,6 +36,34 @@ class XtreamAccountLinkTest {
         assertEquals("not an address", "not an address".toXtreamServer())
     }
 
+    private fun accountOf(vararg urls: String) = XtreamAccountFinder().apply { urls.forEach(::see) }.account
+
+    @Test
+    fun `finds the account of a playlist written by a panel`() {
+        assertEquals(
+            XtreamInput("http://tv.example.com:8080", "user", "p@ss"),
+            accountOf(
+                "http://tv.example.com:8080/user/p%40ss/293",
+                "http://tv.example.com:8080/live/user/p%40ss/294.ts",
+                "http://tv.example.com:8080/movie/user/p%40ss/456639.mp4",
+                "http://tv.example.com:8080/series/user/p%40ss/456638.mkv",
+            ),
+        )
+        assertEquals("http://h.example", accountOf("http://h.example:80/series/u/p/1.mp4")?.basicUrl)
+    }
+
+    @Test
+    fun `other playlists have no account`() {
+        val film = "http://h.example/movie/u/p/1.mp4"
+        assertNull(accountOf())
+        assertNull(accountOf("http://h.example/u/p/1", "http://h.example/u/p/2"), "nothing to tell apart")
+        assertNull(accountOf(film, "http://other.example/movie/u/p/1.mp4"), "two servers")
+        assertNull(accountOf(film, "http://h.example/movie/other/p/1.mp4"), "two accounts")
+        assertNull(accountOf("https://cdn.example/news/index.m3u8", film), "a list put together by hand")
+        assertNull(accountOf(film, "http://h.example/movie/u/p/extra/1.mp4"))
+        assertNull(accountOf("rtmp://h.example/movie/u/p/1"))
+    }
+
     @Test
     fun `an https link has a plain http version`() {
         assertEquals("http://h.example/get.php?a=1", "https://h.example/get.php?a=1".toPlainHttpOrNull())

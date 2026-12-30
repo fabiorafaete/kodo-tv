@@ -30,6 +30,7 @@ import com.m3u.data.database.model.refreshable
 import com.m3u.data.database.model.toMap
 import com.m3u.data.parser.m3u.M3UParser
 import com.m3u.data.parser.m3u.toChannel
+import com.m3u.data.parser.xtream.XtreamAccountFinder
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.parser.xtream.XtreamInput
 import com.m3u.data.parser.xtream.XtreamLive
@@ -201,7 +202,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         callback: (count: Int) -> Unit
     ) = PlaylistDataMaintenanceCoordinator.withExclusive {
         val location = url.resolveM3uSourceLocation()
-        extensionContributionRunCoordinator.withPlaylists(listOf(url, location.internalUrl)) {
+        val account = extensionContributionRunCoordinator.withPlaylists(listOf(url, location.internalUrl)) {
             val sourceStagingFile = location.destinationFile?.let { destination ->
                 url.toUri().copyToOwnedM3uStagingFile(destination)
             }
@@ -220,8 +221,12 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 sourceStagingFile?.deleteOrTruncate()
             }
         }
+        if (account != null) {
+            importXtream(title, account.basicUrl, account.username, account.password, null, callback)
+        }
     }
 
+    /** @return the account to import instead, when the playlist is a panel's and the panel answers. */
     private suspend fun importM3uLocked(
         title: String,
         sourceUrl: String,
@@ -230,13 +235,17 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         ownedSourceStagingFile: File?,
         ownedSourceDestination: File?,
         callback: (count: Int) -> Unit,
-    ) {
+    ): XtreamInput? {
         callback(0)
         timber.d("Importing M3U subscription")
         val existingPlaylistUrls = arrayOf(sourceUrl, internalUrl).distinct().toTypedArray()
+        // A playlist already imported as M3U stays M3U, with its favourites.
+        val isNew = existingPlaylistUrls.all { playlistDao.get(it) == null }
+        val accountFinder = XtreamAccountFinder()
         val stagedChannels = flow {
             openM3uInputOrThrow(inputUrl).use { input ->
                 m3uParser.parse(input.buffered()).collect { parsed ->
+                    accountFinder.see(parsed.url)
                     emit(
                         StagedChannel(
                             channel = parsed.toChannel(internalUrl),
@@ -252,6 +261,8 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             channels = stagedChannels,
         )
         try {
+            // The file lists every episode by itself; the panel tells channels, films and series apart.
+            accountFinder.account?.takeIf { isNew }?.let { findXtreamAccount(it) }?.let { return it }
             val playlistStrategy = settings[PreferencesKeys.PLAYLIST_STRATEGY]
             val commitDatabase: suspend () -> Unit = {
                 database.withTransaction {
@@ -318,6 +329,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 cancelPlaylistUrls = listOf(sourceUrl, internalUrl),
                 schedulePlaylistUrls = listOf(internalUrl),
             )
+            return null
         } finally {
             staging.close()
         }
