@@ -76,6 +76,8 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
@@ -112,7 +114,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
@@ -569,6 +570,15 @@ private fun SliderImpl(
         else 400,
     )
     val progressDescription = stringResource(string.feat_channel_cd_progress)
+    // Whole percents, otherwise a screen reader resting here would speak every second.
+    val spokenPercent = PlaybackProgress.wholePercent(seekPosition ?: contentPosition, contentDuration)
+    val spokenPosition = seekPosition ?: PlaybackProgress.position(spokenPercent.toFloat(), contentDuration)
+    val progressState = stringResource(
+        string.feat_channel_cd_progress_state,
+        ChannelMaskUtils.spokenTime(spokenPosition.toDuration(DurationUnit.MILLISECONDS)),
+        ChannelMaskUtils.spokenTime(contentDuration.toDuration(DurationUnit.MILLISECONDS)),
+        spokenPercent
+    )
     Row(
         horizontalArrangement = Arrangement.spacedBy(spacing.small),
         verticalAlignment = Alignment.CenterVertically,
@@ -590,11 +600,12 @@ private fun SliderImpl(
         val sliderThumbWidthDp by animateDpAsState(4.dp)
         val sliderInteractionSource = remember { MutableInteractionSource() }
         Slider(
-            value = animContentPosition,
-            valueRange = 0f..contentDuration
-                .coerceAtLeast(0L)
-                .toFloat(),
-            onValueChange = { onSeekPositionChanged(it.roundToLong()) },
+            // Screen readers may speak the value itself, and milliseconds are read as millions.
+            value = PlaybackProgress.percent(animContentPosition, contentDuration),
+            valueRange = PlaybackProgress.RANGE,
+            onValueChange = {
+                onSeekPositionChanged(PlaybackProgress.position(it, contentDuration))
+            },
             onValueChangeFinished = onSeekPositionChosen,
             thumb = {
                 SliderDefaults.Thumb(
@@ -604,7 +615,14 @@ private fun SliderImpl(
             },
             modifier = Modifier
                 .weight(1f)
-                .semantics { contentDescription = progressDescription }
+                .semantics {
+                    contentDescription = progressDescription
+                    stateDescription = progressState
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = spokenPercent.toFloat(),
+                        range = PlaybackProgress.RANGE
+                    )
+                }
         )
         if (contentDuration > 0L) {
             Text(

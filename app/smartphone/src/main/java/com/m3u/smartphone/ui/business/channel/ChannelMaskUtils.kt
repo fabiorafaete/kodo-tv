@@ -1,6 +1,9 @@
 package com.m3u.smartphone.ui.business.channel
 
 import android.database.ContentObserver
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -8,6 +11,8 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.media3.common.PlaybackException
@@ -78,6 +83,20 @@ internal object ChannelMaskUtils {
                 append(seconds.fixClockUnit)
             }
         }
+
+    /** "1 hour, 28 minutes" in the language of the app; the seconds only when there is nothing else. */
+    @Composable
+    fun spokenTime(duration: Duration): String {
+        val locale = LocalConfiguration.current.locales[0]
+        val format = remember(locale) { MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.WIDE) }
+        return duration.coerceAtLeast(Duration.ZERO).toComponents { hours, minutes, seconds, _ ->
+            val parts = listOfNotNull(
+                Measure(hours, MeasureUnit.HOUR).takeIf { hours > 0 },
+                Measure(minutes, MeasureUnit.MINUTE).takeIf { minutes > 0 },
+            ).ifEmpty { listOf(Measure(seconds, MeasureUnit.SECOND)) }
+            format.formatMeasures(*parts.toTypedArray())
+        }
+    }
 
     val IsAutoRotatingEnabled: State<Boolean>
         @Composable get() {
