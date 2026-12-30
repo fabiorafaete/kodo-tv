@@ -43,6 +43,14 @@ class LivePlaybackPolicyTest {
     }
 
     @Test
+    fun `a channel that paused stores more, up to a limit`() {
+        assertEquals(
+            listOf(2.seconds, 6.seconds, 10.seconds, 10.seconds),
+            List(4) { liveCushion(pauses = it) },
+        )
+    }
+
+    @Test
     fun `buffer follows the heap within limits`() {
         val mebibyte = 1024L * 1024L
         assertEquals(32 * mebibyte, targetBufferBytes(64 * mebibyte).toLong())
