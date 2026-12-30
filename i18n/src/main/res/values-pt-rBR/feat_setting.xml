@@ -290,7 +290,7 @@
     <string name="feat_setting_system_setting_description">Abre as configurações do app no Android</string>
     <string name="feat_setting_app_update_description">Verifica se há uma versão nova do app</string>
     <string name="feat_setting_repeat_when_ended">Reproduzir de novo quando terminar</string>
-    <string name="feat_setting_repeat_when_ended_description">Reabre canais que param sozinhos e recomeça os vídeos</string>
+    <string name="feat_setting_repeat_when_ended_description">Reabre canais que param sozinhos e recomeça os vídeos. As séries passam para o próximo episódio</string>
     <plurals name="feat_setting_playlist_series_count">
         <item quantity="one">%1$d série</item>
         <item quantity="other">%1$d séries</item>

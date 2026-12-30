@@ -10,14 +10,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -25,11 +31,19 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,6 +55,8 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import androidx.compose.material3.IconButton
 import com.m3u.core.foundation.components.CircularProgressIndicator
+import com.m3u.data.parser.xtream.firstSeason
+import com.m3u.data.parser.xtream.seasons
 import com.m3u.data.service.WatchProgress
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
@@ -69,16 +85,25 @@ fun EpisodesBottomSheet(
     val currentReadProgress by rememberUpdatedState(readProgress)
     val lifecycleOwner = LocalLifecycleOwner.current
     val watched by produceState(emptyMap<String, WatchProgress>(), series, episodes, lifecycleOwner) {
-        val available = (episodes as? Resource.Success)?.data
-        if (series == null || available == null) {
+        val all = (episodes as? Resource.Success)?.data
+        if (series == null || all == null) {
             value = emptyMap()
             return@produceState
         }
         // Again on the way back from the player.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            value = currentReadProgress(series, available)
+            value = currentReadProgress(series, all)
         }
     }
+
+    val available = (episodes as? Resource.Success)?.data.orEmpty()
+    val seasons = remember(available) { available.seasons() }
+    var chosenSeason by rememberSaveable(series?.url) { mutableStateOf<Int?>(null) }
+    val season = chosenSeason?.takeIf { it in seasons } ?: seasons.firstSeason()
+    val shown = remember(available, season) {
+        if (season == null) available else available.filter { it.season == season }
+    }
+    val listState = rememberSaveable(series?.url, season, saver = LazyListState.Saver) { LazyListState() }
 
     LaunchedEffect(episodes is Resource.Success) {
         if (loading) sheetState.partialExpand()
@@ -133,7 +158,16 @@ fun EpisodesBottomSheet(
 
                 else -> {}
             }
+            if (season != null) {
+                SeasonMenu(
+                    seasons = seasons,
+                    selected = season,
+                    onSelect = { chosenSeason = it },
+                    modifier = Modifier.padding(start = spacing.medium, top = spacing.small)
+                )
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -149,7 +183,7 @@ fun EpisodesBottomSheet(
                 item { Spacer(modifier = Modifier.height(spacing.small)) }
                 when (episodes) {
                     is Resource.Success -> {
-                        items(episodes.data) { episode ->
+                        items(shown) { episode ->
                             XtreamEpisodeItem(
                                 episode = episode,
                                 progress = watched[episode.id],
@@ -167,6 +201,51 @@ fun EpisodesBottomSheet(
         modifier = modifier
     )
 }
+
+@Composable
+private fun SeasonMenu(
+    seasons: List<Int>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.semantics { role = Role.DropdownList }
+        ) {
+            Text(seasonName(selected))
+            Icon(imageVector = Icons.Rounded.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            seasons.forEach { season ->
+                val isSelected = season == selected
+                DropdownMenuItem(
+                    text = { Text(seasonName(season)) },
+                    trailingIcon = if (isSelected) {
+                        { Icon(imageVector = Icons.Rounded.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(season)
+                    },
+                    modifier = Modifier.semantics { this.selected = isSelected }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun seasonName(season: Int): String =
+    if (season == 0) stringResource(string.ui_season_extras)
+    else stringResource(string.ui_season, season)
 
 @Composable
 private fun XtreamEpisodeItem(

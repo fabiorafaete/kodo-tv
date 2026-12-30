@@ -764,6 +764,18 @@ class PlayerManagerImpl @Inject constructor(
         storeEpisodeProgress(item.command, finished = true)
     }
 
+    /** What follows the episode that has just ended here, also from one season to another. */
+    private suspend fun nextAfterEpisode(command: MediaCommand?): MediaCommand? {
+        val ended = player.value ?: return null
+        if (command !is MediaCommand.XtreamEpisode || !isEpisodeOver(ended.currentPosition, ended.duration)) {
+            return null
+        }
+        return runCatching { neighboursOf(command) }
+            .onFailure { timber.w(it, "could not go on") }
+            .getOrNull()
+            ?.next
+    }
+
     /** After an episode comes the next one. The TV waits on the last picture meanwhile. */
     private suspend fun goOnAfter(item: TvItem) {
         val next = if (item.command is MediaCommand.XtreamEpisode) {
@@ -1550,6 +1562,19 @@ class PlayerManagerImpl @Inject constructor(
             return
         }
         val channelUrl = chain.url
+        val episode = mediaCommand.value
+        val next = nextAfterEpisode(episode)
+        if (!providerSessionState.isCurrent(generation)) return
+        if (next != null) {
+            resetContinueWatching(channelUrl)
+            storeEpisodeProgress(episode, finished = true)
+            // On its own: the next video changes the state that called this.
+            mainCoroutineScope.launch {
+                // A choice made meanwhile wins.
+                if (providerSessionState.isCurrent(generation)) play(next)
+            }
+            return
+        }
         if (
             settings[PreferencesKeys.RECONNECT_MODE] == ReconnectMode.RECONNECT &&
             providerSessionState.isCurrent(generation)

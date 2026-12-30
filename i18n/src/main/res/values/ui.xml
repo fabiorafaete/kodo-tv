@@ -127,6 +127,8 @@
     <string name="ui_action_watch_episode">Watch episode</string>
     <string name="ui_watched">Watched</string>
     <string name="ui_watched_time">%1$s of %2$s • %3$d%%</string>
+    <string name="ui_season">Season %1$d</string>
+    <string name="ui_season_extras">Extras</string>
     <string name="ui_update_available">New version available: %1$s</string>
     <string name="ui_update_downloading">Downloading update</string>
     <string name="ui_update_ready">Update ready to install</string>

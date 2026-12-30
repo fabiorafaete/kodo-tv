@@ -303,7 +303,7 @@
     <string name="feat_setting_system_setting_description">Opens the Android settings of this app</string>
     <string name="feat_setting_app_update_description">Looks for a new version of the app</string>
     <string name="feat_setting_repeat_when_ended">Play again when it ends</string>
-    <string name="feat_setting_repeat_when_ended_description">Reopens channels that stop by themselves, and starts videos over</string>
+    <string name="feat_setting_repeat_when_ended_description">Reopens channels that stop by themselves, and starts videos over. A series goes on to the next episode</string>
     <plurals name="feat_setting_playlist_series_count">
         <item quantity="one">%1$d series</item>
         <item quantity="other">%1$d series</item>

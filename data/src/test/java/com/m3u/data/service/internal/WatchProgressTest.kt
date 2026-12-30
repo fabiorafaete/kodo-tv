@@ -42,4 +42,12 @@ class WatchProgressTest {
         assertEquals(WatchProgress(-1L), decodeProgress(null))
         assertEquals(WatchProgress(-1L), decodeProgress(""))
     }
+
+    @Test
+    fun `the next episode follows a whole one`() {
+        assertTrue(isEpisodeOver(minutes(24.5), minutes(24.5)))
+        assertFalse(isEpisodeOver(minutes(10.0), minutes(24.5)))
+        assertFalse(isEpisodeOver(minutes(0.2), minutes(0.2)))
+        assertFalse(isEpisodeOver(minutes(24.5), -1L))
+    }
 }

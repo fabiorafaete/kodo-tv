@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 
 private const val MAX_CREDITS_MILLIS = 5 * 60_000L
 private const val MIN_CREDITS_MILLIS = 30_000L
+private const val SHORTEST_EPISODE_MILLIS = 60_000L
 
 /**
  * Whether only the credits are left: the last 5%, at most five minutes. The local server applies
@@ -20,6 +21,13 @@ internal fun isNearEnd(positionMillis: Long, durationMillis: Long): Boolean {
     val credits = (durationMillis / 20).coerceIn(shortest, MAX_CREDITS_MILLIS)
     return durationMillis - positionMillis <= credits
 }
+
+/**
+ * Whether the next episode follows. Not after the short clips that providers send in place of a video,
+ * which would run through the whole series, nor after a video that was cut off.
+ */
+internal fun isEpisodeOver(positionMillis: Long, durationMillis: Long): Boolean =
+    durationMillis >= SHORTEST_EPISODE_MILLIS && isNearEnd(positionMillis, durationMillis)
 
 /**
  * Kept in one value, because the cache throws everything away when it is opened with more of them.
@@ -49,6 +57,7 @@ internal class CurrentEpisodeStore(context: Context) {
                 episodeNum = it.number,
                 id = it.id,
                 title = it.title,
+                season = it.season,
             )
         }
     }
@@ -63,6 +72,7 @@ internal class CurrentEpisodeStore(context: Context) {
                     extension = episode.containerExtension,
                     number = episode.episodeNum,
                     title = episode.title,
+                    season = episode.season,
                 )
                 putString(seriesUrl, Json.encodeToString(stored))
             }
@@ -75,5 +85,6 @@ internal class CurrentEpisodeStore(context: Context) {
         val extension: String?,
         val number: String?,
         val title: String?,
+        val season: Int? = null,
     )
 }

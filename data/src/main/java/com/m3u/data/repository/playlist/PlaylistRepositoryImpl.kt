@@ -1471,7 +1471,11 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             input = XtreamInput.decodeFromPlaylistUrl(playlist.url),
             seriesId = Url(series.url).rawSegments.last().toInt()
         )
-        return seasonsInOrder(seriesInfo.episodes).map { it.toXtreamEpisodeInfo() }
+        return seasonsInOrder(
+            seriesInfo.episodes.mapValues { (season, episodes) ->
+                episodes.map { it.toXtreamEpisodeInfo(season) }
+            }
+        )
     }
 
     override suspend fun deleteEpgPlaylistAndProgrammes(
