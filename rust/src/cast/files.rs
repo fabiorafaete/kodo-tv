@@ -24,6 +24,7 @@ use super::lan::fail;
 use super::mp4;
 use super::server::{watched, TvFile};
 use super::NET;
+use crate::addresses::{self, ADDRESSES};
 use crate::http_client::{build_http_client, send_again_if_lost};
 use crate::parser::resolve_url;
 use crate::steady::{Timeline, STALLED};
@@ -264,12 +265,32 @@ impl Source {
         send_again_if_lost(ask).await.map_err(|e| io::Error::new(io::ErrorKind::NotConnected, e))
     }
 
+    /// Goes straight to where the file was found last time, falling back to its own address: a jump or a
+    /// cut takes less than what the TV has stored.
+    async fn ask_remembering(&self, url: &str, range: Option<(u64, Option<u64>)>) -> io::Result<Response> {
+        if range.is_none() {
+            return self.ask(url, range).await;
+        }
+        if let Some(known) = ADDRESSES.get(url) {
+            let answer = tokio::time::timeout(addresses::ANSWER_LIMIT, self.ask(&known, range)).await;
+            if let Ok(Ok(r)) = answer {
+                if r.status() == StatusCode::PARTIAL_CONTENT {
+                    return Ok(r);
+                }
+            }
+            ADDRESSES.forget(url);
+        }
+        let r = self.ask(url, range).await?;
+        ADDRESSES.remember(url, &r);
+        Ok(r)
+    }
+
     /// Asks until the provider delivers, for as long as its refusals come quickly.
     async fn open(&self, url: &str, range: Option<(u64, Option<u64>)>) -> io::Result<Response> {
         let started = Instant::now();
         let mut waits = OPEN_AGAIN.into_iter();
         loop {
-            let failure = match self.ask(url, range).await {
+            let failure = match self.ask_remembering(url, range).await {
                 Ok(r) if r.status().is_success() => {
                     let begins = range.map_or(0, |(first, _)| first);
                     // Anything else would splice the wrong part into the video.
@@ -307,6 +328,7 @@ impl Source {
             }
             // Closed before asking again.
             drop(r);
+            ADDRESSES.forget(url);
             let Some(wait) = waits.next().filter(|_| started.elapsed() < OPEN_PATIENCE) else {
                 return Err(fail("nothing came"));
             };
@@ -442,6 +464,7 @@ async fn fill(core: Arc<Core>, source: Arc<Source>, pieces: Arc<Vec<Piece>>, mut
             let mut wait = FIRST_BYTE;
             if let Ok(first) = tokio::time::timeout(IN_LINE, r.chunk()).await {
                 let Ok(Some(mut chunk)) = first else {
+                    ADDRESSES.forget(&piece.url);
                     if !patience.failed(&source, OUTAGE).await {
                         return;
                     }

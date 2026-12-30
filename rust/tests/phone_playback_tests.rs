@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::Path;
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use axum::Router;
 use smart_iptv_core::proxy::{start_server, AppState};
@@ -173,4 +174,58 @@ async fn a_silent_channel_is_opened_again_while_the_player_is_kept_waiting() {
     tokio::time::timeout(Duration::from_secs(22), reading).await.expect("opened again");
     assert_eq!(all.len() % 188, 0);
     assert!(all.chunks(188).any(|p| p[1..3] == [0x1F, 0xFF]), "told that the channel goes on");
+}
+
+/// A provider that sends the player through another server, whose addresses may expire. Returns where the
+/// phone finds the film, how many times the provider was asked, and whether the last address still works.
+async fn a_film_behind_a_redirect() -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let (asked, valid) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (count, current) = (asked.clone(), valid.clone());
+    let provider = Router::new()
+        .route("/movie/1.mp4", get(move || async move {
+            count.fetch_add(1, Ordering::SeqCst);
+            Redirect::temporary(&format!("/file/{}", current.load(Ordering::SeqCst)))
+        }))
+        .route("/file/:token", get({
+            let current = valid.clone();
+            move |Path(token): Path<usize>, headers: HeaderMap| async move {
+                if token != current.load(Ordering::SeqCst) {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                let (kind, ranges) = ((header::CONTENT_TYPE, "video/mp4"), (header::ACCEPT_RANGES, "bytes"));
+                match headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+                    Some("bytes=4-") => {
+                        (StatusCode::PARTIAL_CONTENT, [kind, ranges, (header::CONTENT_RANGE, "bytes 4-7/8")], "film").into_response()
+                    }
+                    _ => ([kind, ranges], "the film").into_response(),
+                }
+            }
+        }));
+    (through_the_phone(provider, "/movie/1.mp4").await, asked, valid)
+}
+
+async fn jump(address: &str) -> String {
+    let answer = reqwest::Client::new().get(address).header(header::RANGE, "bytes=4-").send().await.unwrap();
+    assert_eq!(answer.status(), 206);
+    answer.text().await.unwrap()
+}
+
+#[tokio::test]
+async fn jumps_in_a_film_go_straight_to_the_server_that_has_it() {
+    let (address, asked, _) = a_film_behind_a_redirect().await;
+    assert_eq!(reqwest::get(&address).await.unwrap().text().await.unwrap(), "the film");
+    for _ in 0..3 {
+        assert_eq!(jump(&address).await, "film");
+    }
+    assert_eq!(reqwest::get(&address).await.unwrap().text().await.unwrap(), "the film");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_address_that_expired_is_asked_for_again() {
+    let (address, asked, valid) = a_film_behind_a_redirect().await;
+    assert_eq!(jump(&address).await, "film");
+    valid.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(jump(&address).await, "film");
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }

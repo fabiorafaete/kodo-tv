@@ -1,8 +1,7 @@
 //! What stands between the phone's own player and the provider. Only this phone reaches it.
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -16,6 +15,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use tokio::task::JoinHandle;
 
+use crate::addresses::{self, ADDRESSES};
 use crate::http_client::{build_http_client, fetch_playlist, send_again_if_lost};
 use crate::parser::rewrite_hls_playlist;
 use crate::steady;
@@ -31,38 +31,13 @@ const OPEN_RETRIES: [Duration; 4] = [
 /// Asking again only helps when the refusals come quickly.
 const OPEN_PATIENCE: Duration = Duration::from_secs(15);
 
-const ADDRESS_LIFETIME: Duration = Duration::from_secs(300);
-const MAX_ADDRESSES: usize = 32;
-
 pub struct AppState {
     pub http_client: Client,
-    addresses: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        Self { http_client: build_http_client(), addresses: Mutex::default() }
-    }
-}
-
-impl AppState {
-    /// Where `url` led to a moment ago, which spares a seek the provider's chain of redirects.
-    fn known_address(&self, url: &str) -> Option<String> {
-        let addresses = self.addresses.lock().expect("address lock");
-        let (address, since) = addresses.get(url)?;
-        (since.elapsed() < ADDRESS_LIFETIME).then(|| address.clone())
-    }
-
-    fn remember_address(&self, url: &str, address: &str) {
-        let mut addresses = self.addresses.lock().expect("address lock");
-        if addresses.len() >= MAX_ADDRESSES {
-            addresses.clear();
-        }
-        addresses.insert(url.to_string(), (address.to_string(), Instant::now()));
-    }
-
-    fn forget_address(&self, url: &str) {
-        self.addresses.lock().expect("address lock").remove(url);
+        Self { http_client: build_http_client() }
     }
 }
 
@@ -124,25 +99,25 @@ async fn proxy_target_url(
     }
 }
 
-/// Seeks go straight to where the file was found last time, falling back to its own address.
+/// Goes straight to where the file was found last time, falling back to its own address.
 async fn open_remembering(
     state: &AppState,
     target_url: &str,
     user_agent: Option<&str>,
     headers: &HeaderMap,
 ) -> Option<reqwest::Response> {
-    let seeks = headers.contains_key(header::RANGE);
-    if let Some(known) = state.known_address(target_url).filter(|_| seeks) {
-        let response = open_upstream(state, &known, user_agent, headers).await;
-        if let Some(response) = response.filter(|r| r.status() == StatusCode::PARTIAL_CONTENT) {
+    let expected =
+        if headers.contains_key(header::RANGE) { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
+    if let Some(known) = ADDRESSES.get(target_url) {
+        let asked = open_upstream(state, &known, user_agent, headers);
+        let response = tokio::time::timeout(addresses::ANSWER_LIMIT, asked).await.ok().flatten();
+        if let Some(response) = response.filter(|r| r.status() == expected) {
             return Some(response);
         }
-        state.forget_address(target_url);
+        ADDRESSES.forget(target_url);
     }
     let response = open_upstream(state, target_url, user_agent, headers).await?;
-    if response.status() == StatusCode::PARTIAL_CONTENT && response.url().as_str() != target_url {
-        state.remember_address(target_url, response.url().as_str());
-    }
+    ADDRESSES.remember(target_url, &response);
     Some(response)
 }
 
@@ -225,6 +200,7 @@ async fn open_delivering(
         }
         // Closed before asking again, as many accounts allow a single connection.
         drop(upstream);
+        ADDRESSES.forget(url);
         if started.elapsed() > OPEN_PATIENCE {
             return None;
         }

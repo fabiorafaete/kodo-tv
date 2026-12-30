@@ -1,3 +1,4 @@
+mod addresses;
 pub mod cast;
 pub mod http_client;
 pub mod models;
