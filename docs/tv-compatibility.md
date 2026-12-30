@@ -26,6 +26,13 @@ may leave their player altogether, and then only the app brings the video back.
 Only episodes: the next one starts when one ends. A film stops at its end, and a channel never changes by
 itself, even when it goes off the air.
 
+## Changing what is on
+
+The picture of the old video stays, paused, until the new one is ready. On TVs that accept a queue the change
+goes through it (`SetNextAVTransportURI`, then `Next`), as many close and reopen their player when given
+another address outright. A TV that refuses or ignores `Next` gets the address outright from then on, until it
+is connected again. Only tried on a simulated TV so far.
+
 ## The TV's remote
 
 - Play, pause, forward and back work on films and episodes.

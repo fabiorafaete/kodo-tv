@@ -116,6 +116,11 @@ impl DlnaTv {
         self.av("SetNextAVTransportURI", &[("NextURI", v.address), ("NextURIMetaData", &about)])
     }
 
+    /// Goes to what is in the queue.
+    pub fn next(&self) -> Done {
+        self.av("Next", &[])
+    }
+
     pub fn play(&self) -> Done {
         self.av("Play", &[("Speed", "1")])
     }

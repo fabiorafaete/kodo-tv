@@ -274,6 +274,10 @@ struct Tv {
     off: AtomicBool,
     keeps_queue: AtomicBool,
     stubborn: AtomicBool,
+    /// Told to go to the next, it says yes and stays where it is.
+    deaf_to_next: AtomicBool,
+    /// Given another address outright, it closes the player and opens it again.
+    reopens: AtomicBool,
     closes_between: AtomicBool,
     lost_seeks: AtomicUsize,
     closed: Arc<AtomicBool>,
@@ -296,6 +300,8 @@ impl Tv {
             off: AtomicBool::new(false),
             keeps_queue: AtomicBool::new(false),
             stubborn: AtomicBool::new(false),
+            deaf_to_next: AtomicBool::new(false),
+            reopens: AtomicBool::new(false),
             closes_between: AtomicBool::new(false),
             lost_seeks: AtomicUsize::new(0),
             closed: Arc::new(AtomicBool::new(false)),
@@ -520,6 +526,9 @@ impl Tv {
                 if s.state == "PLAYING" && !self.samsung {
                     return no(705);
                 }
+                if self.reopens.load(Ordering::Acquire) {
+                    self.leave(&mut s);
+                }
                 Self::take(&mut s, value("CurrentURI"), &value("CurrentURIMetaData"));
                 if !self.keeps_queue.load(Ordering::Acquire) {
                     s.queued = None;
@@ -535,6 +544,9 @@ impl Tv {
                 s.queued = None;
             }
             "SetNextAVTransportURI" => s.queued = Some((value("NextURI"), value("NextURIMetaData"))),
+            "Next" if !self.queue => return no(401),
+            "Next" if self.deaf_to_next.load(Ordering::Acquire) => {}
+            "Next" => return if self.next(&mut s) { (true, String::new()) } else { no(711) },
             "Play" if s.state == "PAUSED_PLAYBACK" => {
                 let at = Self::at(&s);
                 Self::become_(&mut s, "PLAYING", at);
@@ -1088,6 +1100,75 @@ fn what_the_internet_closed_comes_back() {
     b.site.down.store(false, Ordering::Release);
     b.wait("come back by itself", 20, |r| on(r, "ep1"));
     b.wait("at the same place", 5, |_| (300_000..325_000).contains(&b.tv.position()));
+    assert_eq!(b.events(), []);
+}
+
+/// One after the other, as whoever is choosing what to watch does.
+const CHOICES: [&str; 7] = ["film1", "film2", "other1", "ep2", "channel1", "channel2", "film3"];
+
+#[test]
+fn the_picture_stays_until_the_next_one_comes() {
+    let mut b = Bench::single(true, true, &["ep1", "ep2"]);
+    b.resume.insert("film3", 90_000);
+    b.tv.reopens.store(true, Ordering::Release);
+    b.site.slow_ms.store(1_500, Ordering::Release);
+    b.watch(CHOICES[0], 0);
+    for id in &CHOICES[1..] {
+        b.pass(1_500);
+        let before = b.title();
+        b.cast.load(b.episode(id), b.episode(id).resume_ms, true);
+        b.pass(700);
+        assert_eq!(b.title(), before, "the picture left before {id} was ready");
+        assert!(matches!(b.tv.state(), "PLAYING" | "PAUSED_PLAYBACK"));
+        b.wait(&format!("change to {id}"), 20, |r| on(r, id));
+        assert_eq!((b.title(), b.tv.state()), (format!("Series & <{id}>"), "PLAYING"));
+    }
+    b.wait("go on from where it was", 5, |_| (90_000..110_000).contains(&b.tv.position()));
+    assert_eq!((b.tv.exits(), b.tv.orders("SetAVTransportURI"), b.tv.orders("Stop")), (0, 1, 0), "the TV left the video");
+    assert_eq!(b.events(), []);
+}
+
+#[test]
+fn a_tv_deaf_to_next_still_changes() {
+    let b = Bench::single(true, true, &[]);
+    b.tv.deaf_to_next.store(true, Ordering::Release);
+    b.watch("film1", 0);
+    for id in ["film2", "channel1", "film3"] {
+        b.pass(1_000);
+        b.watch(id, 0);
+        assert_eq!(b.title(), format!("Series & <{id}>"));
+    }
+    assert_eq!((b.tv.orders("Next"), b.tv.orders("SetAVTransportURI")), (1, 4), "asked only once");
+    b.pass(3_000);
+    assert_eq!((b.title(), b.events()), ("Series & <film3>".to_string(), vec![]));
+}
+
+#[test]
+fn a_choice_in_the_middle_of_a_change_wins() {
+    let b = Bench::single(true, true, &[]);
+    b.watch("film1", 0);
+    b.pass(1_000);
+    for (id, wait) in [("film2", 300), ("film3", 600), ("channel1", 150), ("other1", 450), ("film4", 0)] {
+        b.cast.load(b.episode(id), 0, true);
+        b.pass(wait);
+    }
+    b.wait("the last choice", 20, |r| on(r, "film4") && b.title() == "Series & <film4>");
+    b.pass(8_000);
+    assert_eq!((b.title(), b.tv.state()), ("Series & <film4>".to_string(), "PLAYING"));
+    assert_eq!(b.events(), []);
+}
+
+#[test]
+fn a_video_given_up_while_opening_frees_the_account() {
+    let b = Bench::single(true, true, &[]);
+    b.watch("film1", 0);
+    // Around the moment when the provider answers, whenever that is.
+    for wait in (0..12).map(|i| i * 15) {
+        b.cast.load(b.episode("film2"), 0, true);
+        b.pass(wait);
+        b.cast.load(b.episode("film3"), 0, true);
+        b.wait("open the one chosen last", 6, |r| on(r, "film3"));
+    }
     assert_eq!(b.events(), []);
 }
 

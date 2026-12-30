@@ -139,6 +139,16 @@ struct Finding {
 impl Drop for Finding {
     fn drop(&mut self) {
         self.wanted.store(false, Ordering::Release);
+        while let Ok(found) = self.told.try_recv() {
+            let_go(found);
+        }
+    }
+}
+
+/// A video found too late would keep the account's only connection from the one that is wanted now.
+fn let_go(found: io::Result<Arc<dyn TvFile>>) {
+    if let Ok(file) = found {
+        file.halt();
     }
 }
 
@@ -275,6 +285,8 @@ struct Inner {
     state: Mutex<State>,
     changed: Condvar,
     sending: Mutex<()>,
+    /// This TV does not go to what is in its queue when told to.
+    ignores_next: AtomicBool,
 }
 
 pub struct Cast {
@@ -326,6 +338,7 @@ impl Cast {
             }),
             changed: Condvar::new(),
             sending: Mutex::new(()),
+            ignores_next: AtomicBool::new(false),
         });
         let (orders, todo) = mpsc::channel::<Order>();
         let me = inner.clone();
@@ -613,7 +626,7 @@ impl Inner {
                 }
             },
         };
-        self.show(turn, &ready, load.from_ms)?;
+        self.show(turn, &ready, load.from_ms, load.had_video)?;
         let me = self.clone();
         std::thread::spawn(move || {
             let spare = files::has_spare_connection(&load.video.url);
@@ -629,7 +642,9 @@ impl Inner {
         let wanted = Arc::new(AtomicBool::new(true));
         let (me, video, still) = (self.clone(), video.clone(), wanted.clone());
         std::thread::spawn(move || {
-            let _ = tell.send(files::open(&video, &me.accepted, &still));
+            if let Err(unwanted) = tell.send(files::open(&video, &me.accepted, &still)) {
+                let_go(unwanted.0);
+            }
         });
         Finding { told, wanted }
     }
@@ -645,7 +660,10 @@ impl Inner {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break Err(lan::fail("panic")),
                 }
             };
-            drop(self.mine(turn)?);
+            if let Err(changed) = self.mine(turn).map(drop) {
+                let_go(found);
+                return Err(changed);
+            }
             // Without an answer it is the internet, which comes back; a refusal is final.
             let patience = match found {
                 Ok(file) => return self.publish(&load.video, file, false).map_err(|_| Stop::Failed),
@@ -667,18 +685,94 @@ impl Inner {
         Ok(Prepared { address: self.server.publish(file.clone(), me, next), title: video.title.clone(), file })
     }
 
-    fn show(&self, turn: u64, ready: &Prepared, from_ms: i64) -> Result<(), Stop> {
+    fn show(&self, turn: u64, ready: &Prepared, from_ms: i64, had_video: bool) -> Result<(), Stop> {
         {
             let mut s = self.mine(turn)?;
             s.duration_ms = ready.file.duration_ms();
             s.live = ready.file.is_live();
         }
         let from_ms = if ready.file.is_live() { 0 } else { from_ms };
-        if !self.send(turn, ready, false)? {
-            self.send(turn, ready, true)?;
+        if !(had_video && self.skip_to(turn, ready)?) {
+            // What is sent outright must not stay in the queue as well.
+            self.mine(turn)?.forget_queued();
+            self.empty_queue();
+            if !self.send(turn, ready, false)? {
+                self.send(turn, ready, true)?;
+            }
         }
         self.server.settle();
         self.begin(turn, from_ms)
+    }
+
+    /// Changes through the TV's queue. Given another address outright, many TVs close their player and open
+    /// it again; what comes from the queue takes the place of the picture that is there.
+    ///
+    /// Returns false when the video still has to be sent the ordinary way.
+    fn skip_to(&self, turn: u64, ready: &Prepared) -> Result<bool, Stop> {
+        let link = self.link();
+        if self.ignores_next.load(Ordering::Acquire) || !link.has_queue() {
+            return Ok(false);
+        }
+        let Ok(now) = link.status() else { return Ok(false) };
+        let is_ours = !now.address.trim().is_empty() && self.mine(turn)?.over.iter().any(|a| shows(&now, a));
+        if !is_ours || !matches!(now.doing, Doing::Playing | Doing::Paused) {
+            return Ok(false);
+        }
+        let ordered = {
+            let _one = self.sending.lock().unwrap_or_else(|e| e.into_inner());
+            {
+                let mut s = self.mine(turn)?;
+                s.left_in_queue = true;
+                // If something else is chosen meanwhile, the TV may still arrive here.
+                s.queued = ready.address.clone();
+            }
+            link.load_next(&ready.sheet()).and_then(|()| link.next())
+        };
+        if ordered.is_err() {
+            self.ignores_next.store(matches!(ordered, Err(LinkError::Refused(_))), Ordering::Release);
+            return Ok(false);
+        }
+        let since = Instant::now();
+        let mut ignored_for = Duration::ZERO;
+        let mut arrived = false;
+        let mut resumed = false;
+        let mut outage = Outage::default();
+        loop {
+            self.nap(turn, OPENING)?;
+            let status = link.status().ok();
+            if outage.left_it_waiting(status.as_ref()) {
+                return Ok(false);
+            }
+            // Without an answer it is the Wi-Fi, and not the TV.
+            if status.is_some() && !arrived {
+                ignored_for += OPENING;
+            }
+            let there = status.as_ref().is_some_and(|s| !s.address.trim().is_empty() && shows(s, &ready.address));
+            if there && !arrived {
+                arrived = true;
+                let mut s = self.mine(turn)?;
+                s.left_in_queue = false;
+                s.queued.clear();
+                s.address = ready.address.clone();
+            }
+            match status.map(|s| s.doing) {
+                Some(Doing::Playing) if there => return Ok(true),
+                // It was waiting on the picture of the other video.
+                Some(Doing::Paused) if there && !resumed => {
+                    resumed = true;
+                    let _ = link.play();
+                }
+                Some(Doing::Stopped) if there && since.elapsed() >= REFUSED => return Ok(false),
+                _ => {}
+            }
+            if !arrived && ignored_for >= REFUSED {
+                self.ignores_next.store(true, Ordering::Release);
+                return Ok(false);
+            }
+            if since.elapsed() >= OPEN {
+                return Ok(false);
+            }
+        }
     }
 
     fn send(&self, turn: u64, ready: &Prepared, close: bool) -> Result<bool, Stop> {
