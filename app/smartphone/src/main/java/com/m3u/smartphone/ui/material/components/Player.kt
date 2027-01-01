@@ -9,20 +9,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.m3u.core.foundation.architecture.preferences.ClipMode
-import com.m3u.core.foundation.ui.thenIf
 
 @Immutable
 data class PlayerState(
     val player: Player?,
-    @ClipMode val clipMode: Int,
-    val keepScreenOn: Boolean
+    @ClipMode val clipMode: Int
 ) {
     var surface: Surface? by mutableStateOf(null)
 }
@@ -31,17 +28,14 @@ data class PlayerState(
 fun rememberPlayerState(
     player: Player?,
     @ClipMode clipMode: Int = ClipMode.ADAPTIVE,
-    keepScreenOn: Boolean = true,
 ): PlayerState {
     return remember(
         player,
-        clipMode,
-        keepScreenOn
+        clipMode
     ) {
         PlayerState(
             player,
-            clipMode,
-            keepScreenOn
+            clipMode
         )
     }
 }
@@ -58,9 +52,7 @@ fun Player(
     val clipMode = state.clipMode
 
     AndroidView(
-        // Not on the PlayerView: composed while the window is still attaching, it would join it
-        // with the flag already set, and Android only acts on the flag when it changes.
-        modifier = modifier.thenIf(state.keepScreenOn) { Modifier.keepScreenOn() },
+        modifier = modifier,
         factory = { context ->
             PlayerView(context).apply {
                 useController = false

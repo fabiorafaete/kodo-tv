@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.Player
 import com.m3u.business.channel.ChannelViewModel
 import com.m3u.core.foundation.Contracts
 import com.m3u.data.database.model.isSeries
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @AndroidEntryPoint
 class PlayerActivity : ComponentActivity() {
@@ -87,6 +90,14 @@ class PlayerActivity : ComponentActivity() {
                 .collect { (state, tv) -> mirror.update(state, isOnTv = tv != null) }
         }
         lifecycleScope.launch {
+            combine(viewModel.playerState, viewModel.tv) { state, tv ->
+                // Paused, ended or casting: let the phone lock as usual.
+                tv == null && (state.isPlaying || state.playState == Player.STATE_BUFFERING)
+            }
+                .distinctUntilChanged()
+                .collect(::keepScreenOn)
+        }
+        lifecycleScope.launch {
             // It may lock while the video is open, or a shortcut may ask for what is locked.
             combine(channelRepository.contentRule, viewModel.channel, ::Pair).first { (rule, channel) ->
                 channel != null && !rule.allows(channel)
@@ -105,6 +116,15 @@ class PlayerActivity : ComponentActivity() {
                 viewModel.destroy()
             }
         }
+    }
+
+    /**
+     * On the window, not on a view: a view that already asks for it when it joins the window is not
+     * heard, which happens when the video starts loading before the screen is ready.
+     */
+    private fun keepScreenOn(isWatching: Boolean) {
+        if (isWatching) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun playFromShortcuts(channelId: Int) {

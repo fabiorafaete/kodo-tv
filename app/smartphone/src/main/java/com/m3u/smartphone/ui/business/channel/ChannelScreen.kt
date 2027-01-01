@@ -35,7 +35,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.media3.common.Player.STATE_BUFFERING
 import androidx.media3.common.Player.STATE_ENDED
 import com.m3u.business.channel.ChannelViewModel
 import com.m3u.business.channel.PlayerState
@@ -380,9 +379,6 @@ private fun ChannelPlayer(
             // A player draws on one screen only: while mirroring, that is the TV.
             player = playerState.player.takeUnless { isMirrored || tvName != null },
             clipMode = clipMode,
-            // Paused, ended or casting: let the phone lock as usual.
-            keepScreenOn = tvName == null &&
-                (playerState.isPlaying || playerState.playState == STATE_BUFFERING),
         )
         Player(
             state = state,
