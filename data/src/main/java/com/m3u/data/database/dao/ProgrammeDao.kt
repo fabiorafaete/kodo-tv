@@ -114,6 +114,30 @@ interface ProgrammeDao {
         time: Long
     ): List<Programme>
 
+    /** Programmes of these categories named like "one x another", the past ones too. */
+    @Query(
+        """
+        SELECT * FROM programmes
+        WHERE epg_url in (:epgUrls)
+        AND relation_id in (
+            SELECT relation_id FROM streams
+            WHERE playlist_url = :playlistUrl
+            AND `group` in (:categories)
+            AND hidden = 0
+            AND relation_id IS NOT NULL
+        )
+        AND (title LIKE '% x %' OR title LIKE '% vs %' OR title LIKE '% vs. %')
+        ORDER BY start
+        LIMIT :limit
+        """
+    )
+    suspend fun getVersus(
+        playlistUrl: String,
+        epgUrls: List<String>,
+        categories: List<String>,
+        limit: Int
+    ): List<Programme>
+
     @Query(
         """
         SELECT MIN(start) AS start_edge, MAX(`end`) AS end_edge

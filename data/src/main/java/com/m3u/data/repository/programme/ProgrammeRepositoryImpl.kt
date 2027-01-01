@@ -1,15 +1,19 @@
 package com.m3u.data.repository.programme
 
 import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
+import com.m3u.core.foundation.architecture.preferences.Settings
 import com.m3u.data.api.OkhttpClient
 import com.m3u.data.database.M3UDatabase
 import com.m3u.data.database.dao.ChannelDao
 import com.m3u.data.database.dao.PlaylistDao
 import com.m3u.data.database.dao.ProgrammeDao
+import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProgrammeRange
 import com.m3u.data.database.model.epgUrlsOrXtreamXmlUrl
@@ -20,6 +24,7 @@ import com.m3u.data.parser.epg.unzippedIfNeeded
 import com.m3u.data.repository.BoundedJsonlRecordStaging
 import com.m3u.data.repository.playlist.EpgDataMaintenanceCoordinator
 import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
+import com.m3u.data.worker.playlistWorkTag
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
@@ -33,8 +38,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -54,6 +62,8 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
     private val channelDao: ChannelDao,
     private val programmeDao: ProgrammeDao,
     private val epgParser: EpgParser,
+    private val liveGuide: LiveGuide,
+    private val settings: Settings,
     @OkhttpClient(true) private val okHttpClient: OkHttpClient,
     @ApplicationContext private val context: Context,
 ) : ProgrammeRepository {
@@ -150,7 +160,9 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
             playlistUrl = playlistUrl,
             epgUrls = epgUrls,
             time = time
-        ).associateBy { it.channelId }
+        )
+            .filterNot(Programme::isNotice)
+            .associateBy { it.channelId }
     }
 
     override fun observeProgrammeCurrently(channelId: Int): Flow<Programme?> =
@@ -158,6 +170,32 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
 
     override fun observeProgrammesCurrently(playlistUrl: String): Flow<Map<String, Programme>> =
         everyMinute { getProgrammesCurrently(playlistUrl) }
+
+    override fun observeProgrammesCurrently(channels: List<Channel>): Flow<Map<Int, Programme>> = flow {
+        emit(getSavedProgrammes(channels))
+        emitAll(
+            everyMinute {
+                getSavedProgrammes(channels) +
+                    liveGuide.programmesNow(channels).filterValues { !it.isNotice() }
+            }
+        )
+    }.distinctUntilChanged()
+
+    private suspend fun getSavedProgrammes(channels: List<Channel>): Map<Int, Programme> {
+        val time = Clock.System.now().toEpochMilliseconds()
+        val epgUrls = channels.map(Channel::playlistUrl).distinct().associateWith { playlistUrl ->
+            playlistDao.get(playlistUrl)?.epgUrlsOrXtreamXmlUrl().orEmpty()
+        }
+        return buildMap {
+            channels.forEach { channel ->
+                val relationId = channel.relationId?.takeIf(String::isNotBlank) ?: return@forEach
+                val urls = epgUrls.getValue(channel.playlistUrl).ifEmpty { return@forEach }
+                programmeDao.getCurrentByEpgUrlsAndRelationId(urls, relationId, time)
+                    ?.takeUnless(Programme::isNotice)
+                    ?.let { programme -> put(channel.id, programme) }
+            }
+        }
+    }
 
     private fun checkOrRefreshProgrammesOrThrowImpl(
         ownerPlaylistUrls: List<String>,
@@ -205,6 +243,7 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
                         } finally {
                             staging.close()
                         }
+                        settings.edit { it[guideRefreshedAtKey(epgUrl)] = now }
                     } finally {
                         refreshingEpgUrls.update { refreshing -> refreshing - epgUrl }
                     }
@@ -305,3 +344,7 @@ internal class ProgrammeRepositoryImpl @Inject constructor(
         }
     }
 }
+
+/** When a guide was last downloaded. Its address has a password in it, so only a digest is kept. */
+internal fun guideRefreshedAtKey(epgUrl: String) =
+    longPreferencesKey("guide-refreshed-at:${playlistWorkTag(epgUrl)}")

@@ -16,15 +16,16 @@ import android.os.Build
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -74,21 +76,28 @@ import com.m3u.core.foundation.wrapper.Event
 import com.m3u.core.foundation.wrapper.Sort
 import com.m3u.core.foundation.wrapper.eventOf
 import com.m3u.data.database.model.Channel
+import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.isSeries
 import com.m3u.data.database.model.isVod
+import com.m3u.data.database.model.type
 import com.m3u.data.service.MediaCommand
 import com.m3u.i18n.R.string
+import com.m3u.smartphone.ui.business.playlist.components.CategoryPicker
 import com.m3u.smartphone.ui.business.playlist.components.ChannelGallery
-import com.m3u.smartphone.ui.business.playlist.components.PlaylistTabRow
 import com.m3u.smartphone.ui.common.helper.Action
 import com.m3u.smartphone.ui.common.helper.Fob
 import com.m3u.smartphone.ui.common.helper.LocalHelper
+import com.m3u.smartphone.ui.common.title.FilmSheet
+import com.m3u.smartphone.ui.common.title.TitleViewModel
+import com.m3u.smartphone.ui.common.title.detailsOf
 import com.m3u.smartphone.ui.common.helper.Metadata
+import com.m3u.smartphone.ui.common.title.isFavourite
 import com.m3u.smartphone.ui.material.components.Destination
 import com.m3u.smartphone.ui.material.components.EpisodesBottomSheet
 import com.m3u.smartphone.ui.material.components.EventHandler
 import com.m3u.smartphone.ui.material.components.MediaSheet
 import com.m3u.smartphone.ui.material.components.MediaSheetValue
+import com.m3u.smartphone.ui.material.components.ScreenHeader
 import com.m3u.smartphone.ui.material.components.SortBottomSheet
 import com.m3u.smartphone.ui.material.ktx.checkPermissionOrRationale
 import com.m3u.smartphone.ui.material.ktx.interceptVolumeEvent
@@ -108,8 +117,10 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun PlaylistRoute(
     navigateToChannel: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: PlaylistViewModel = hiltViewModel(),
+    titles: TitleViewModel = hiltViewModel(),
     contentPadding: PaddingValues = PaddingValues()
 ) {
     val context = LocalContext.current
@@ -173,6 +184,12 @@ internal fun PlaylistRoute(
 
     PlaylistScreen(
         state = PlaylistScreenState(
+            title = when (playlist?.type) {
+                DataSource.Xtream.TYPE_LIVE -> stringResource(string.feat_foryou_topic_live)
+                DataSource.Xtream.TYPE_VOD -> stringResource(string.feat_foryou_topic_movies)
+                DataSource.Xtream.TYPE_SERIES -> stringResource(string.feat_foryou_topic_series)
+                else -> title
+            },
             rowCount = rowCount,
             zapping = zapping,
             channels = channels,
@@ -184,19 +201,22 @@ internal fun PlaylistRoute(
             contentPadding = contentPadding,
             isVodPlaylist = isVodPlaylist,
             isSeriesPlaylist = isSeriesPlaylist,
+            initialCategory = viewModel.initialCategory,
         ),
         actions = PlaylistScreenActions(
+            // The same as the back button of the phone.
+            onBack = { if (query.isNotEmpty()) viewModel.query.value = "" else onBack() },
             onPinOrUnpinCategory = { viewModel.onPinOrUnpinCategory(it) },
             onHideCategory = { viewModel.onHideCategory(it) },
             onSort = { viewModel.sort(it) },
             onPlayChannel = { channel ->
-                if (!isSeriesPlaylist) {
-                    coroutineScope.launch {
+                when {
+                    isSeriesPlaylist -> viewModel.series.value = channel
+                    isVodPlaylist -> titles.open(channel)
+                    else -> coroutineScope.launch {
                         helper.play(MediaCommand.Common(channel.id))
                         navigateToChannel()
                     }
-                } else {
-                    viewModel.series.value = channel
                 }
             },
             onScrollUp = { viewModel.scrollUp.value = eventOf(Unit) },
@@ -273,12 +293,27 @@ internal fun PlaylistRoute(
             onRefresh = { viewModel.seriesReplay.value += 1 },
             onDismissRequest = {
                 viewModel.series.value = null
-            }
+            },
+            details = titles.detailsOf(series),
+            isFavourite = titles.isFavourite(series),
+            onFavourite = { series?.let(titles::favourite) },
         )
     }
+    FilmSheet(
+        viewModel = titles,
+        onPlay = { film, fromTheStart ->
+            coroutineScope.launch {
+                helper.play(MediaCommand.Common(film.id), fromTheStart)
+                navigateToChannel()
+            }
+        }
+    )
 }
 
+private val WIDE_HEADER = 600.dp
+
 private data class PlaylistScreenState(
+    val title: String,
     val rowCount: Int,
     val zapping: Channel?,
     val channels: Map<String, Flow<PagingData<ChannelWithProgramme>>>,
@@ -290,9 +325,11 @@ private data class PlaylistScreenState(
     val contentPadding: PaddingValues,
     val isVodPlaylist: Boolean,
     val isSeriesPlaylist: Boolean,
+    val initialCategory: String?,
 )
 
 private data class PlaylistScreenActions(
+    val onBack: () -> Unit,
     val onPinOrUnpinCategory: (String) -> Unit,
     val onHideCategory: (String) -> Unit,
     val onSort: (Sort) -> Unit,
@@ -314,6 +351,7 @@ private fun PlaylistScreen(
     actions: PlaylistScreenActions,
     modifier: Modifier = Modifier
 ) {
+    val spacing = LocalSpacing.current
     val sortContentDescription = stringResource(string.ui_sort)
     val refreshContentDescription = stringResource(string.ui_action_refresh)
     val currentOnScrollUp by rememberUpdatedState(actions.onScrollUp)
@@ -369,7 +407,7 @@ private fun PlaylistScreen(
     }
 
     val categories = remember(state.channels) { state.channels.map { it.key } }
-    var category by remember(categories) { mutableStateOf(categories.firstOrNull().orEmpty()) }
+    var category by remember { mutableStateOf("") }
 
     // Each category keeps its own position; this is the one on screen.
     var gridState by remember { mutableStateOf(LazyStaggeredGridState()) }
@@ -389,30 +427,32 @@ private fun PlaylistScreen(
             else -> state.rowCount
         }
     }
-    var isExpanded by remember(state.sort == Sort.MIXED) {
-        mutableStateOf(false)
-    }
-    BackHandler(isExpanded) { isExpanded = false }
-
     var targetPageIndex: Event<Int> by remember { mutableStateOf(Event.Handled()) }
 
-    val tabs = @Composable {
-        PlaylistTabRow(
-            selectedCategory = category,
+    // Only once: afterwards the person may be in another category.
+    var isInitialCategoryOpened by rememberSaveable { mutableStateOf(state.initialCategory == null) }
+    LaunchedEffect(categories) {
+        if (isInitialCategoryOpened || categories.isEmpty()) return@LaunchedEffect
+        isInitialCategoryOpened = true
+        val index = categories.indexOf(state.initialCategory)
+        if (index > 0) targetPageIndex = eventOf(index)
+    }
+
+    val picker = @Composable { pickerModifier: Modifier ->
+        CategoryPicker(
             categories = categories,
-            isExpanded = isExpanded,
-            bottomContentPadding = state.contentPadding only WindowInsetsSides.Bottom,
-            onExpanded = { isExpanded = !isExpanded },
-            onCategoryChanged = {
+            selectedCategory = category.ifEmpty { categories.firstOrNull().orEmpty() },
+            pinnedCategories = state.pinnedCategories,
+            onChoose = {
                 category = it
                 targetPageIndex = categories.indexOf(it)
                     .takeIf { it != -1 }
                     ?.let { eventOf(it) }
                     ?: Event.Handled()
             },
-            pinnedCategories = state.pinnedCategories,
-            onPinOrUnpinCategory = actions.onPinOrUnpinCategory,
-            onHideCategory = actions.onHideCategory
+            onPinOrUnpin = actions.onPinOrUnpinCategory,
+            onHide = actions.onHideCategory,
+            modifier = pickerModifier
         )
     }
 
@@ -421,6 +461,9 @@ private fun PlaylistScreen(
     val gallery = @Composable {
         val entries = state.channels.entries.toList()
         LaunchedEffect(entries) {
+            // Pinning and hiding move the others: stay in the one that was open, not in its place.
+            val index = categories.indexOf(category)
+            if (index != -1 && index != pagerState.currentPage) pagerState.scrollToPage(index)
             snapshotFlow { pagerState.settledPage }
                 .collectLatest { index ->
                     category = entries.getOrNull(index)?.key.orEmpty()
@@ -461,22 +504,29 @@ private fun PlaylistScreen(
             .padding(state.contentPadding.minus(state.contentPadding.only(WindowInsetsSides.Bottom)))
             .then(modifier)
     ) {
-        if (!isExpanded) {
-            AnimatedVisibility(
-                visible = categories.size > 1,
-                enter = fadeIn(animationSpec = tween(400)),
-            ) {
-                tabs()
-            }
-            gallery()
-        } else {
-            AnimatedVisibility(
-                visible = categories.size > 1,
-                enter = fadeIn(animationSpec = tween(400))
-            ) {
-                tabs()
+        // Side by side where there is room, to leave more of the screen to the channels.
+        BoxWithConstraints {
+            val hasCategories = categories.size > 1
+            if (maxWidth >= WIDE_HEADER) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ScreenHeader(state.title, actions.onBack, Modifier.weight(1f))
+                    if (hasCategories) {
+                        picker(
+                            Modifier
+                                .weight(1f, fill = false)
+                                .padding(horizontal = spacing.medium)
+                        )
+                    }
+                }
+            } else {
+                Column {
+                    ScreenHeader(state.title, actions.onBack)
+                    if (hasCategories) picker(Modifier.padding(horizontal = spacing.medium))
+                }
             }
         }
+        Spacer(Modifier.height(spacing.small))
+        gallery()
     }
 
     SortBottomSheet(

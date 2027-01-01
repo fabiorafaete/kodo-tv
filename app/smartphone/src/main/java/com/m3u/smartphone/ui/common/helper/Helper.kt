@@ -101,8 +101,8 @@ class Helper(private val activity: ComponentActivity) {
         }
     }
 
-    suspend fun play(mediaCommand: MediaCommand) {
-        playerManager.play(mediaCommand)
+    suspend fun play(mediaCommand: MediaCommand, fromTheStart: Boolean = false) {
+        playerManager.play(mediaCommand, applyContinueWatching = !fromTheStart)
     }
 
     suspend fun replay() {

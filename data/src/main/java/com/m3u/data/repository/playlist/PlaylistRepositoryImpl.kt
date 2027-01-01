@@ -58,6 +58,8 @@ import com.m3u.data.repository.extension.ExtensionContributionRunCoordinator
 import com.m3u.data.repository.extension.ExtensionContributionScheduler
 import com.m3u.data.repository.provider.ProviderLifecycleCoordinator
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
+import com.m3u.data.repository.title.TitleDetailsStore
+import com.m3u.data.repository.parental.ContentFilter
 import com.m3u.data.worker.SubscriptionWorker
 import com.m3u.data.worker.ProviderRefreshWorker
 import com.m3u.data.worker.epgSubscriptionWorkName
@@ -77,6 +79,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -100,6 +104,9 @@ import javax.inject.Inject
 
 private const val BUFFER_M3U_CAPACITY = 2000
 private const val BUFFER_XTREAM_CAPACITY = 2000
+
+// Each batch is a transaction that writes a page for every category it touches, so a few large ones are faster.
+private const val BUFFER_XTREAM_INSERT_CAPACITY = 10_000
 // Large providers list every episode: more than 360,000 items and 100 MB have been seen.
 private const val MAX_STAGED_CHANNELS = 1_000_000
 private const val MAX_STAGED_CHANNEL_BYTES = 768L * 1024L * 1024L
@@ -171,6 +178,8 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     private val subscriptionProviderRepository: SubscriptionProviderRepository,
     private val extensionContributionScheduler: ExtensionContributionScheduler,
     private val extensionContributionRunCoordinator: ExtensionContributionRunCoordinator,
+    private val titleDetailsStore: TitleDetailsStore,
+    private val contentFilter: ContentFilter,
 ) : PlaylistRepository {
     private val timber = Timber.tag("PlaylistRepositoryImpl")
 
@@ -467,7 +476,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                         }
                     }
                     var importedCount = 0
-                    val insertBatch = ArrayList<com.m3u.data.database.model.Channel>(BUFFER_XTREAM_CAPACITY)
+                    val insertBatch = ArrayList<com.m3u.data.database.model.Channel>(BUFFER_XTREAM_INSERT_CAPACITY)
                     val deleteBatches = HashMap<String, MutableList<String>>()
                     // Looking each item up by its address would read the whole playlist every time.
                     val existingIds = HashMap<String, Map<String, List<Int>>>()
@@ -580,7 +589,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                                                 )
                                             }
                                         }
-                                        if (insertBatch.size >= BUFFER_XTREAM_CAPACITY) {
+                                        if (insertBatch.size >= BUFFER_XTREAM_INSERT_CAPACITY) {
                                             channelDao.insertOrReplaceAll(*insertBatch.toTypedArray())
                                             importedCount += insertBatch.size
                                             insertBatch.clear()
@@ -1339,9 +1348,11 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     ): List<String> = playlistDao.get(url).let { playlist ->
         val pinnedCategories = playlist?.pinnedCategories ?: emptyList()
         val hiddenCategories = playlist?.hiddenCategories ?: emptyList()
+        val rule = contentFilter.rule.first()
         channelDao
             .getCategoriesByPlaylistUrl(url, query)
             .filterNot { it in hiddenCategories }
+            .filter { rule.allows(url, it) }
             .sortedByDescending { it in pinnedCategories }
     }
 
@@ -1352,13 +1363,15 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         playlist ?: return@flatMapLatest flowOf()
         val pinnedCategories = playlist.pinnedCategories
         val hiddenCategories = playlist.hiddenCategories
-        channelDao
-            .observeCategoriesByPlaylistUrl(playlist.url, query)
-            .map { categories ->
-                categories
-                    .filterNot { it in hiddenCategories }
-                    .sortedByDescending { it in pinnedCategories }
-            }
+        combine(
+            channelDao.observeCategoriesByPlaylistUrl(playlist.url, query),
+            contentFilter.rule,
+        ) { categories, rule ->
+            categories
+                .filterNot { it in hiddenCategories }
+                .filter { rule.allows(playlist.url, it) }
+                .sortedByDescending { it in pinnedCategories }
+        }
     }
         .flowOn(Dispatchers.Default)
 
@@ -1471,6 +1484,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             input = XtreamInput.decodeFromPlaylistUrl(playlist.url),
             seriesId = Url(series.url).rawSegments.last().toInt()
         )
+        titleDetailsStore.keep(series, seriesInfo.info)
         return seasonsInOrder(
             seriesInfo.episodes.mapValues { (season, episodes) ->
                 episodes.map { it.toXtreamEpisodeInfo(season) }

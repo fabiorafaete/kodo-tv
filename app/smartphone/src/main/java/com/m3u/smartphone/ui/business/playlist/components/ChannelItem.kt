@@ -1,7 +1,6 @@
 package com.m3u.smartphone.ui.business.playlist.components
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +44,7 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Programme
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.common.ProgrammeNow
+import com.m3u.smartphone.ui.material.components.PosterTitle
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
 import kotlin.time.Clock
@@ -94,7 +95,6 @@ internal fun ChannelItem(
     }
 
     OutlinedCard(
-        modifier = Modifier.semantics(mergeDescendants = true) { },
         border = CardDefaults.outlinedCardBorder(zapping),
         colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
         shape = AbsoluteSmoothCornerShape(spacing.medium, 65)
@@ -109,6 +109,14 @@ internal fun ChannelItem(
                             onClickLabel = openString,
                             onLongClickLabel = moreOptionsString
                         )
+                        // On the cell itself: the title is at its bottom, and screen readers are
+                        // not given what is out of the screen.
+                        .semantics {
+                            contentDescription = listOfNotNull(
+                                channel.title.trim(),
+                                favouriteString.takeIf { favourite }
+                            ).joinToString()
+                        }
                         .then(modifier)
                 ) {
                     SubcomposeAsyncImage(
@@ -157,30 +165,17 @@ internal fun ChannelItem(
                             .fillMaxWidth()
                             .aspectRatio(2 / 3f)
                     )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .background(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                                )
-                            )
-                            .padding(horizontal = spacing.small, vertical = spacing.small)
-                    ) {
-                        Text(
-                            text = channel.title.trim(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    PosterTitle(
+                        text = channel.title.trim(),
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
                     if (favourite) {
                         Box(
                             modifier = Modifier
                                 .padding(spacing.small)
                                 .align(Alignment.BottomEnd)
+                                // The cell already says it.
+                                .clearAndSetSemantics {}
                         ) { star() }
                     }
                 }

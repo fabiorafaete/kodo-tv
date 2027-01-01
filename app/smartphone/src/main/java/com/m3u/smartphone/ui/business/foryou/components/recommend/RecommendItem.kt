@@ -132,7 +132,7 @@ private fun RecommendItemContent(
                 Spacer(modifier = Modifier.weight(1f))
 
                 CompositionLocalProvider(
-                    LocalTextStyle provides MaterialTheme.typography.displaySmall.copy(
+                    LocalTextStyle provides MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Black
                     )
                 ) {
@@ -213,8 +213,9 @@ private fun UnseenContent(spec: Recommend.UnseenSpec) {
         },
         content = {
             Text(
-                text = channel.title,
-                maxLines = 1
+                text = channel.title.trim(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     )
@@ -254,7 +255,10 @@ private fun CwContent(spec: Recommend.CwSpec) {
         cover = channel.cover.orEmpty(),
         primaryContent = {
             Text(
-                text = stringResource(string.feat_foryou_recommend_cw_label),
+                text = stringResource(
+                    if (spec.isNew) string.feat_foryou_recommend_new_episode
+                    else string.feat_foryou_recommend_cw_label
+                ),
                 maxLines = 1
             )
         },
@@ -269,14 +273,15 @@ private fun CwContent(spec: Recommend.CwSpec) {
                         modifier = Modifier.weight(1f, fill = false)
                     )
                 }
-                WatchedText(spec.progress)
+                if (!spec.isNew) WatchedText(spec.progress)
             }
         },
-        progress = spec.progress,
+        progress = spec.progress.takeUnless { spec.isNew },
         content = {
             Text(
-                text = channel.title,
-                maxLines = 1
+                text = channel.title.trim(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     )

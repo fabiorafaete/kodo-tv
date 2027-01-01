@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -23,6 +24,7 @@ internal fun RegularPreferences(
     navigateToExtensionPlugins: () -> Unit,
     navigateToThemeSelector: () -> Unit,
     navigateToOptional: () -> Unit,
+    navigateToParentalControl: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -48,6 +50,13 @@ internal fun RegularPreferences(
             icon = Icons.Rounded.Tune,
             selected = fragment == SettingDestination.Optional,
             onClick = navigateToOptional
+        )
+        Preference(
+            title = stringResource(string.feat_parental_title),
+            content = stringResource(string.feat_parental_description),
+            icon = Icons.Rounded.Lock,
+            selected = fragment == SettingDestination.ParentalControl,
+            onClick = navigateToParentalControl
         )
     }
 }

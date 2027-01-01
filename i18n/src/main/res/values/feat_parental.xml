@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feat_parental_title">Parental control</string>
+    <string name="feat_parental_description">Hide adult content behind a password</string>
+    <string name="feat_parental_state_off">No password</string>
+    <string name="feat_parental_state_off_description">Adult content is already out of the home screen and of the search, but anybody can open its categories. Create a password to hide them.</string>
+    <string name="feat_parental_state_locked">Adult content is hidden</string>
+    <string name="feat_parental_state_locked_description">It is not in the lists, in the search or in the favourites. The categories you hid also need the password to come back.</string>
+    <string name="feat_parental_state_unlocked">Adult content is showing</string>
+    <string name="feat_parental_state_unlocked_description">It is hidden again when you close the app or leave it for 5 minutes.</string>
+    <string name="feat_parental_create">Create password</string>
+    <string name="feat_parental_create_notice">Choose %1$d digits that nobody at home would guess. If you forget them, the only way out is to clear the data of the app.</string>
+    <string name="feat_parental_create_confirm">Create</string>
+    <string name="feat_parental_unlock">Show with the password</string>
+    <string name="feat_parental_unlock_title">Enter password</string>
+    <string name="feat_parental_unlock_confirm">Show</string>
+    <string name="feat_parental_lock">Hide now</string>
+    <string name="feat_parental_change">Change password</string>
+    <string name="feat_parental_change_confirm">Change</string>
+    <string name="feat_parental_remove">Remove password</string>
+    <string name="feat_parental_remove_notice">Anybody will be able to open the adult categories.</string>
+    <string name="feat_parental_remove_confirm">Remove</string>
+    <string name="feat_parental_field">Password</string>
+    <string name="feat_parental_field_current">Current password</string>
+    <string name="feat_parental_field_new">New password</string>
+    <string name="feat_parental_field_repeat">Repeat the new password</string>
+    <string name="feat_parental_reveal">Show password</string>
+    <string name="feat_parental_conceal">Hide password</string>
+    <string name="feat_parental_error_short">Enter the %1$d digits</string>
+    <string name="feat_parental_error_easy">Too easy to guess. Avoid sequences and the same digit repeated</string>
+    <string name="feat_parental_error_different">The two passwords are different</string>
+    <plurals name="feat_parental_error_wrong">
+        <item quantity="one">Wrong password. %1$d try left</item>
+        <item quantity="other">Wrong password. %1$d tries left</item>
+    </plurals>
+    <plurals name="feat_parental_error_wait">
+        <item quantity="one">Too many wrong tries. Try again in %1$d minute</item>
+        <item quantity="other">Too many wrong tries. Try again in %1$d minutes</item>
+    </plurals>
+    <string name="feat_parental_hidden_locked">What was hidden is protected by the password of the parental control.</string>
+    <string name="feat_parental_blocked">Blocked by the parental control</string>
+</resources>

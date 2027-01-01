@@ -32,6 +32,9 @@ import com.m3u.data.repository.ProviderPlaybackReferenceBackup
 import com.m3u.data.repository.channel.ChannelRepositoryImpl
 import com.m3u.data.repository.extension.ExtensionContributionScheduler
 import com.m3u.data.repository.extension.ExtensionContributionRunCoordinator
+import com.m3u.data.repository.parental.ContentFilter
+import com.m3u.data.repository.parental.ParentalControlImpl
+import com.m3u.data.repository.title.TitleDetailsStore
 import com.m3u.data.repository.provider.DiscoveredSubscriptionProvider
 import com.m3u.data.repository.provider.ProviderAccountSummary
 import com.m3u.data.repository.provider.ProviderLifecycleCoordinator
@@ -173,6 +176,7 @@ class PlaylistRepositoryProviderRestoreTest {
                 channelDao = database.channelDao(),
                 playlistDao = database.playlistDao(),
                 settings = context.settings,
+                contentFilter = contentFilter(database, context),
             )
             val maintenanceEntered = CompletableDeferred<Unit>()
             val releaseMaintenance = CompletableDeferred<Unit>()
@@ -952,6 +956,8 @@ class PlaylistRepositoryProviderRestoreTest {
             subscriptionProviderRepository = UnusedSubscriptionProviderRepository,
             extensionContributionScheduler = extensionContributionScheduler,
             extensionContributionRunCoordinator = ExtensionContributionRunCoordinator(),
+            titleDetailsStore = TitleDetailsStore(client),
+            contentFilter = contentFilter(database, context),
         )
         try {
             block(database, repository, context)
@@ -959,6 +965,12 @@ class PlaylistRepositoryProviderRestoreTest {
             database.close()
         }
     }
+
+    private fun contentFilter(database: M3UDatabase, context: Context) = ContentFilter(
+        channelDao = database.channelDao(),
+        playlistDao = database.playlistDao(),
+        parentalControl = ParentalControlImpl(context),
+    )
 
     private fun createBackup(
         context: Context,

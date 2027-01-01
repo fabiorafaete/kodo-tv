@@ -21,6 +21,7 @@ internal fun PreferencesFragment(
     navigateToExtensionPlugins: () -> Unit,
     navigateToThemeSelector: () -> Unit,
     navigateToOptional: () -> Unit,
+    navigateToParentalControl: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val spacing = LocalSpacing.current
@@ -36,7 +37,8 @@ internal fun PreferencesFragment(
                 navigateToPlaylistManagement = navigateToPlaylistManagement,
                 navigateToExtensionPlugins = navigateToExtensionPlugins,
                 navigateToThemeSelector = navigateToThemeSelector,
-                navigateToOptional = navigateToOptional
+                navigateToOptional = navigateToOptional,
+                navigateToParentalControl = navigateToParentalControl
             )
         }
         item {

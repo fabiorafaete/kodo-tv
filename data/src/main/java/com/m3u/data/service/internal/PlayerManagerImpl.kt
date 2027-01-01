@@ -330,6 +330,9 @@ class PlayerManagerImpl @Inject constructor(
                 ?.copyXtreamEpisode(command.episode)
         }
         if (!providerSessionState.isCurrent(generation)) return
+        // The screens do not offer it, but a shortcut or an open summary still can. The player's
+        // screen, which sees what was asked for, tells why it does not play.
+        if (channel != null && !channelRepository.contentRule.first().allows(channel)) return
         if (channel != null && tvCast.session.value != null) {
             playOnTv(generation, command, channel)
             return
@@ -687,6 +690,7 @@ class PlayerManagerImpl @Inject constructor(
 
     private suspend fun tvItemOf(command: MediaCommand): TvItem? {
         val channel = channelRepository.get(command.channelId) ?: return null
+        if (!channelRepository.contentRule.first().allows(channel)) return null
         return tvItemOf(
             command = command,
             channel = when (command) {
@@ -1502,7 +1506,9 @@ class PlayerManagerImpl @Inject constructor(
 
     override suspend fun setCurrentEpisode(series: Channel, episode: XtreamEpisodeInfo?) {
         withContext(Dispatchers.IO) {
-            if (currentEpisodes[series.url] != episode) currentEpisodes[series.url] = episode
+            if (currentEpisodes[series.url] != episode || currentEpisodes.isNew(series.url)) {
+                currentEpisodes[series.url] = episode
+            }
         }
     }
 
@@ -1523,6 +1529,9 @@ class PlayerManagerImpl @Inject constructor(
             return false
         }
         setCurrentEpisode(series, next)
+        if (next == null) withContext(Dispatchers.IO) {
+            currentEpisodes.finish(series.url, FinishedSeries(series.playlistUrl, command.episode))
+        }
         return true
     }
 

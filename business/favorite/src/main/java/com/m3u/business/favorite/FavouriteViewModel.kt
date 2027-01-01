@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -86,9 +87,13 @@ class FavoriteViewModel @Inject constructor(
         sortIndex.update { sorts.indexOf(sort).coerceAtLeast(0) }
     }
 
-    val channels: Flow<PagingData<Channel>> = sort.flatMapLatest {
+    val channels: Flow<PagingData<Channel>> = combine(
+        sort,
+        channelRepository.leftOutOfFavourites,
+        ::Pair,
+    ).flatMapLatest { (sort, leftOut) ->
         Pager(PagingConfig(10)) {
-            channelRepository.pagingAllFavorite(it)
+            channelRepository.pagingAllFavorite(sort, leftOut)
         }
             .flow
     }

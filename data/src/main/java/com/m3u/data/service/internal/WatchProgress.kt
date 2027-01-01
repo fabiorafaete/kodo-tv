@@ -45,39 +45,65 @@ internal fun decodeProgress(stored: String?): WatchProgress {
     )
 }
 
+/** The one after [last], also when the server gave the episodes other identifiers. */
+internal fun List<XtreamEpisodeInfo>.episodeAfter(last: XtreamEpisodeInfo): XtreamEpisodeInfo? {
+    val index = indexOfFirst { it.id == last.id }.takeIf { it >= 0 }
+        ?: indexOfFirst { it.season == last.season && it.episodeNum == last.episodeNum }
+    return if (index < 0) null else getOrNull(index + 1)
+}
+
+/** A series watched up to its last episode, which may still get others. */
+internal data class FinishedSeries(val playlistUrl: String, val episode: XtreamEpisodeInfo)
+
 /** Which episode of each series comes next. A series without one is not being watched. */
 internal class CurrentEpisodeStore(context: Context) {
-    private val preferences = context.getSharedPreferences("current-episodes", Context.MODE_PRIVATE)
+    private val current = context.getSharedPreferences("current-episodes", Context.MODE_PRIVATE)
+    private val finished = context.getSharedPreferences("finished-series", Context.MODE_PRIVATE)
+    private val new = context.getSharedPreferences("new-episodes", Context.MODE_PRIVATE)
 
-    operator fun get(seriesUrl: String): XtreamEpisodeInfo? {
-        val stored = preferences.getString(seriesUrl, null) ?: return null
-        return runCatching { Json.decodeFromString<StoredEpisode>(stored) }.getOrNull()?.let {
-            XtreamEpisodeInfo(
-                containerExtension = it.extension,
-                episodeNum = it.number,
-                id = it.id,
-                title = it.title,
-                season = it.season,
-            )
-        }
-    }
+    operator fun get(seriesUrl: String): XtreamEpisodeInfo? =
+        decode<StoredEpisode>(current.getString(seriesUrl, null))?.toEpisode()
 
     operator fun set(seriesUrl: String, episode: XtreamEpisodeInfo?) {
-        preferences.edit {
-            if (episode == null) {
-                remove(seriesUrl)
-            } else {
-                val stored = StoredEpisode(
-                    id = episode.id,
-                    extension = episode.containerExtension,
-                    number = episode.episodeNum,
-                    title = episode.title,
-                    season = episode.season,
-                )
-                putString(seriesUrl, Json.encodeToString(stored))
-            }
+        current.edit {
+            if (episode == null) remove(seriesUrl)
+            else putString(seriesUrl, Json.encodeToString(StoredEpisode(episode)))
         }
+        if (seriesUrl in new) new.edit { remove(seriesUrl) }
+        forgetFinished(seriesUrl)
     }
+
+    fun isNew(seriesUrl: String): Boolean = seriesUrl in new
+
+    fun finish(seriesUrl: String, series: FinishedSeries) = finished.edit {
+        val stored = StoredFinishedSeries(series.playlistUrl, StoredEpisode(series.episode))
+        putString(seriesUrl, Json.encodeToString(stored))
+    }
+
+    fun finishedSeries(): Map<String, FinishedSeries> = finished.all.entries
+        .mapNotNull { (url, stored) ->
+            decode<StoredFinishedSeries>(stored as? String)
+                ?.let { url to FinishedSeries(it.playlistUrl, it.episode.toEpisode()) }
+        }
+        .toMap()
+
+    fun forgetFinished(seriesUrl: String) {
+        if (seriesUrl in finished) finished.edit { remove(seriesUrl) }
+    }
+
+    /** @return false when the series is no longer as it was in [before]. */
+    fun offerNew(seriesUrl: String, before: FinishedSeries, episode: XtreamEpisodeInfo): Boolean {
+        if (finishedSeries()[seriesUrl] != before) return false
+        set(seriesUrl, episode)
+        new.edit { putBoolean(seriesUrl, true) }
+        return true
+    }
+
+    private inline fun <reified T> decode(stored: String?): T? =
+        stored?.let { runCatching { Json.decodeFromString<T>(it) }.getOrNull() }
+
+    @Serializable
+    private data class StoredFinishedSeries(val playlistUrl: String, val episode: StoredEpisode)
 
     @Serializable
     private data class StoredEpisode(
@@ -86,5 +112,21 @@ internal class CurrentEpisodeStore(context: Context) {
         val number: String?,
         val title: String?,
         val season: Int? = null,
-    )
+    ) {
+        constructor(episode: XtreamEpisodeInfo) : this(
+            id = episode.id,
+            extension = episode.containerExtension,
+            number = episode.episodeNum,
+            title = episode.title,
+            season = episode.season,
+        )
+
+        fun toEpisode() = XtreamEpisodeInfo(
+            containerExtension = extension,
+            episodeNum = number,
+            id = id,
+            title = title,
+            season = season,
+        )
+    }
 }

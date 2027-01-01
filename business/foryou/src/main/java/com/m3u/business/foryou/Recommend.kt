@@ -34,6 +34,8 @@ class Recommend(
         val progress: WatchProgress,
         /** Title of the episode to go on with, for a series. */
         val episode: String? = null,
+        /** That episode came out after the others were watched. */
+        val isNew: Boolean = false,
     ) : Spec
 
     @Immutable

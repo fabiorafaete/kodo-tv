@@ -24,4 +24,6 @@
     <string name="data_tv_channel">Reprodução na TV</string>
     <string name="data_tv_notification_title">Conectado a %1$s</string>
     <string name="data_tv_notification_text">O celular está enviando o vídeo. Mantenha-o no Wi-Fi.</string>
+    <string name="data_reminder_starts_at">Começa às %1$s, no canal %2$s</string>
+    <string name="data_reminder_started_at">Começou às %1$s, no canal %2$s</string>
 </resources>

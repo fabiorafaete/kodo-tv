@@ -446,6 +446,31 @@ internal object DatabaseMigrations {
         }
     }
 
+    /** Only indices: no row is read or written again. */
+    val MIGRATION_26_27 = object : Migration(26, 27) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE INDEX IF NOT EXISTS `index_streams_playlist_url_group`
+                ON `streams` (`playlist_url`, `group`)
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_streams_seen` ON `streams` (`seen`)")
+        }
+    }
+
+    /** Every migration written by hand; the others are in [M3UDatabase]. */
+    fun all(credentialVault: CredentialVault): Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_7_8,
+        MIGRATION_10_11,
+        migration22To23(credentialVault),
+        MIGRATION_24_25,
+        MIGRATION_25_26,
+        MIGRATION_26_27,
+    )
+
     private data class ProviderBaseUrlMigrationRow(
         val accountId: String,
         val playlistUrl: String,

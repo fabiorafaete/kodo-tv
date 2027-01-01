@@ -64,7 +64,6 @@ import com.m3u.business.setting.ProviderOperationState
 import com.m3u.business.setting.ProviderSubscriptionForm
 import com.m3u.business.setting.PlaylistSubscriptionPhase
 import com.m3u.business.setting.PlaylistSubscriptionState
-import com.m3u.business.setting.PlaylistServer
 import com.m3u.business.setting.PlaylistsUpdateState
 import com.m3u.business.setting.ServerRemovalState
 import com.m3u.business.setting.SettingProperties
@@ -74,6 +73,7 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
 import com.m3u.data.repository.extension.ExtensionSettingEditToken
+import com.m3u.data.repository.playlist.PlaylistServer
 import com.m3u.data.repository.plugin.InstalledPlugin
 import com.m3u.data.repository.plugin.PluginAuthorizationToken
 import com.m3u.data.repository.provider.ProviderAccountSummary
@@ -83,6 +83,7 @@ import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.business.configuration.PlaylistConfigurationRoute
 import com.m3u.smartphone.ui.business.configuration.providerDisplayName
 import com.m3u.smartphone.ui.business.setting.fragments.AppearanceFragment
+import com.m3u.smartphone.ui.business.setting.fragments.BehindPin
 import com.m3u.smartphone.ui.business.setting.fragments.ExtensionPluginAuthorizationScreen
 import com.m3u.smartphone.ui.business.setting.fragments.ExtensionPluginDetailScreen
 import com.m3u.smartphone.ui.business.setting.fragments.ExtensionPluginListScreen
@@ -91,6 +92,7 @@ import com.m3u.smartphone.ui.business.setting.fragments.EpgSourceListScreen
 import com.m3u.smartphone.ui.business.setting.fragments.HiddenCategoryListScreen
 import com.m3u.smartphone.ui.business.setting.fragments.HiddenChannelListScreen
 import com.m3u.smartphone.ui.business.setting.fragments.OptionalFragment
+import com.m3u.smartphone.ui.business.setting.fragments.ParentalControlFragment
 import com.m3u.smartphone.ui.business.setting.fragments.PlaylistManagementOverviewScreen
 import com.m3u.smartphone.ui.business.setting.fragments.SubscriptionEditorScreen
 import com.m3u.smartphone.ui.business.setting.fragments.SubscriptionSourcePickerScreen
@@ -365,6 +367,7 @@ private fun SettingScreen(
     val extensionSettingsTitle = stringResource(string.feat_setting_extension_settings)
     val appearanceTitle = stringResource(string.feat_setting_appearance)
     val optionalTitle = stringResource(string.feat_setting_optional_features)
+    val parentalControlTitle = stringResource(string.feat_parental_title)
 
     val navigator = rememberListDetailPaneScaffoldNavigator<SettingDestination>()
     val backNavigationBehavior = BackNavigationBehavior.PopUntilContentChange
@@ -459,6 +462,7 @@ private fun SettingScreen(
         extensionSettingsTitle,
         appearanceTitle,
         optionalTitle,
+        parentalControlTitle,
         configurationTitle,
     ) {
         val title = when (destination) {
@@ -477,6 +481,7 @@ private fun SettingScreen(
             is SettingDestination.ExtensionPluginSettings -> extensionSettingsTitle
             SettingDestination.Appearance -> appearanceTitle
             SettingDestination.Optional -> optionalTitle
+            SettingDestination.ParentalControl -> parentalControlTitle
         }
         Metadata.title = (
             if (destination.usesLocalizedStaticTitle()) title.title() else title
@@ -537,6 +542,14 @@ private fun SettingScreen(
                         navigator.navigateTo(
                             pane = ListDetailPaneScaffoldRole.Detail,
                             contentKey = SettingDestination.Optional
+                        )
+                    }
+                },
+                navigateToParentalControl = {
+                    coroutineScope.launch {
+                        navigator.navigateTo(
+                            pane = ListDetailPaneScaffoldRole.Detail,
+                            contentKey = SettingDestination.ParentalControl
                         )
                     }
                 },
@@ -821,15 +834,17 @@ private fun SettingScreen(
                             }
                         },
                     ) {
-                        HiddenChannelListScreen(
-                            hiddenChannels = hiddenChannels,
-                            onUnhideChannel = onUnhideChannel,
-                            enabled = backingUpOrRestoring ==
-                                BackingUpAndRestoringState.NONE &&
-                                !providerOperationState.isBusy,
-                            contentPadding = contentPadding,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        BehindPin(contentPadding) {
+                            HiddenChannelListScreen(
+                                hiddenChannels = hiddenChannels,
+                                onUnhideChannel = onUnhideChannel,
+                                enabled = backingUpOrRestoring ==
+                                    BackingUpAndRestoringState.NONE &&
+                                    !providerOperationState.isBusy,
+                                contentPadding = contentPadding,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
 
@@ -843,16 +858,18 @@ private fun SettingScreen(
                             }
                         },
                     ) {
-                        HiddenCategoryListScreen(
-                            hiddenCategoriesWithPlaylists =
-                                hiddenCategoriesWithPlaylists,
-                            onUnhidePlaylistCategory = onUnhidePlaylistCategory,
-                            enabled = backingUpOrRestoring ==
-                                BackingUpAndRestoringState.NONE &&
-                                !providerOperationState.isBusy,
-                            contentPadding = contentPadding,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        BehindPin(contentPadding) {
+                            HiddenCategoryListScreen(
+                                hiddenCategoriesWithPlaylists =
+                                    hiddenCategoriesWithPlaylists,
+                                onUnhidePlaylistCategory = onUnhidePlaylistCategory,
+                                enabled = backingUpOrRestoring ==
+                                    BackingUpAndRestoringState.NONE &&
+                                    !providerOperationState.isBusy,
+                                contentPadding = contentPadding,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
 
@@ -978,6 +995,13 @@ private fun SettingScreen(
                     )
                 }
 
+                SettingDestination.ParentalControl -> {
+                    ParentalControlFragment(
+                        contentPadding = contentPadding,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
                 else -> {}
             }
         },
@@ -1046,7 +1070,8 @@ private fun PlaylistDetailPane(
 private fun SettingDestination.usesLocalizedStaticTitle(): Boolean = when (this) {
     SettingDestination.Default,
     SettingDestination.Appearance,
-    SettingDestination.Optional -> true
+    SettingDestination.Optional,
+    SettingDestination.ParentalControl -> true
     SettingDestination.Playlists,
     is SettingDestination.PlaylistConfiguration,
     SettingDestination.PlaylistSourcePicker,

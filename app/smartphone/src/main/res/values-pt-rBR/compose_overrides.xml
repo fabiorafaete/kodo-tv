@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Replaces the text of Compose, whose Portuguese says "close spreadsheet" to screen readers. -->
+    <string name="close_sheet">Fechar</string>
+</resources>

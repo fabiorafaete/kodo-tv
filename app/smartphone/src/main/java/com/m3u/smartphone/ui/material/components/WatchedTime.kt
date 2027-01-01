@@ -13,7 +13,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import com.m3u.data.service.WatchProgress
 import com.m3u.i18n.R.string
@@ -58,7 +57,7 @@ internal fun WatchedText(
         text = shown,
         style = style,
         maxLines = 1,
-        modifier = modifier.semantics { contentDescription = spoken }
+        modifier = modifier.clearAndSetSemantics { contentDescription = spoken }
     )
 }
 
@@ -77,9 +76,12 @@ internal fun WatchedBar(progress: WatchProgress, modifier: Modifier = Modifier) 
 
 /** "1 hour, 28 minutes" in the language of the app; the seconds only when there is nothing else. */
 @Composable
-internal fun spokenTime(duration: Duration): String {
+internal fun spokenTime(
+    duration: Duration,
+    width: MeasureFormat.FormatWidth = MeasureFormat.FormatWidth.WIDE,
+): String {
     val locale = LocalConfiguration.current.locales[0]
-    val format = remember(locale) { MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.WIDE) }
+    val format = remember(locale, width) { MeasureFormat.getInstance(locale, width) }
     return duration.coerceAtLeast(Duration.ZERO).toComponents { hours, minutes, seconds, _ ->
         val parts = listOfNotNull(
             Measure(hours, MeasureUnit.HOUR).takeIf { hours > 0 },

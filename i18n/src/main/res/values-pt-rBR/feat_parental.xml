@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feat_parental_title">Controle parental</string>
+    <string name="feat_parental_description">Ocultar conteúdo adulto com senha</string>
+    <string name="feat_parental_state_off">Sem senha</string>
+    <string name="feat_parental_state_off_description">O conteúdo adulto já não aparece no início nem na busca, mas qualquer pessoa pode abrir as categorias dele. Crie uma senha para ocultá-las.</string>
+    <string name="feat_parental_state_locked">Conteúdo adulto oculto</string>
+    <string name="feat_parental_state_locked_description">Ele não aparece nas listas, na busca nem nos favoritos. As categorias que você ocultou também só voltam com a senha.</string>
+    <string name="feat_parental_state_unlocked">Conteúdo adulto aparecendo</string>
+    <string name="feat_parental_state_unlocked_description">Ele volta a ficar oculto quando você fecha o aplicativo ou sai dele por 5 minutos.</string>
+    <string name="feat_parental_create">Criar senha</string>
+    <string name="feat_parental_create_notice">Escolha %1$d números que ninguém da casa adivinharia. Se você esquecer, a única saída é apagar os dados do aplicativo.</string>
+    <string name="feat_parental_create_confirm">Criar</string>
+    <string name="feat_parental_unlock">Mostrar com a senha</string>
+    <string name="feat_parental_unlock_title">Digitar senha</string>
+    <string name="feat_parental_unlock_confirm">Mostrar</string>
+    <string name="feat_parental_lock">Ocultar agora</string>
+    <string name="feat_parental_change">Trocar senha</string>
+    <string name="feat_parental_change_confirm">Trocar</string>
+    <string name="feat_parental_remove">Remover senha</string>
+    <string name="feat_parental_remove_notice">Qualquer pessoa poderá abrir as categorias adultas.</string>
+    <string name="feat_parental_remove_confirm">Remover</string>
+    <string name="feat_parental_field">Senha</string>
+    <string name="feat_parental_field_current">Senha atual</string>
+    <string name="feat_parental_field_new">Nova senha</string>
+    <string name="feat_parental_field_repeat">Repita a nova senha</string>
+    <string name="feat_parental_reveal">Mostrar senha</string>
+    <string name="feat_parental_conceal">Esconder senha</string>
+    <string name="feat_parental_error_short">Digite os %1$d números</string>
+    <string name="feat_parental_error_easy">Fácil de adivinhar. Evite sequências e números repetidos</string>
+    <string name="feat_parental_error_different">As duas senhas estão diferentes</string>
+    <plurals name="feat_parental_error_wrong">
+        <item quantity="one">Senha errada. Resta %1$d tentativa</item>
+        <item quantity="other">Senha errada. Restam %1$d tentativas</item>
+    </plurals>
+    <plurals name="feat_parental_error_wait">
+        <item quantity="one">Muitas tentativas erradas. Tente de novo em %1$d minuto</item>
+        <item quantity="other">Muitas tentativas erradas. Tente de novo em %1$d minutos</item>
+    </plurals>
+    <string name="feat_parental_hidden_locked">O que foi ocultado está protegido pela senha do controle parental.</string>
+    <string name="feat_parental_blocked">Bloqueado pelo controle parental</string>
+</resources>

@@ -54,7 +54,7 @@
     <string name="tv_empty_library_step_watch">Start watching from the sofa</string>
     <string name="ui_error_unknown">unknown error</string>
     <string name="ui_cd_top_bar_on_back_pressed">back</string>
-    <string name="ui_search_placeholder">Search channels and providers</string>
+    <string name="ui_search_placeholder">Search everything</string>
     <string name="ui_search_series_placeholder">Search series</string>
     <string name="ui_search_movies_placeholder">Search movies</string>
     <string name="ui_search_channels_placeholder">Search channels</string>
@@ -92,9 +92,6 @@
     <string name="ui_action_pin">Pin</string>
     <string name="ui_action_unpin">Unpin</string>
     <string name="ui_action_hide">Hide</string>
-    <string name="ui_action_expand_categories">Expand categories</string>
-    <string name="ui_action_collapse_categories">Collapse categories</string>
-    <string name="ui_action_category_options">Category options</string>
     <string name="ui_action_play">Play</string>
     <string name="ui_action_pause">Pause</string>
     <string name="ui_action_retry">Try again</string>
@@ -158,4 +155,24 @@
     <string name="ui_programme_now">On now: %1$s, since %2$s</string>
     <string name="ui_action_remind_programme">Remind me of this programme</string>
     <string name="ui_action_cancel_programme_reminder">Cancel this reminder</string>
+    <string name="ui_action_go_on_watching">Continue watching</string>
+    <string name="ui_action_play_from_the_start">Watch from the beginning</string>
+    <string name="ui_action_add_favourite">Add to favorites</string>
+    <string name="ui_action_remove_favourite">Remove from favorites</string>
+    <string name="ui_title_rating">Rating %1$s</string>
+    <string name="ui_title_no_plot">No summary available.</string>
+    <string name="ui_title_read_more">Read more</string>
+    <string name="ui_title_read_less">Read less</string>
+    <string name="ui_title_cast">Cast: %1$s</string>
+    <string name="ui_title_director">Director: %1$s</string>
+    <string name="ui_reminder_notifications_title">Allow notifications</string>
+    <string name="ui_reminder_notifications_message">Without them there is no way to remind you. Allow them in the settings and set the reminder again.</string>
+    <string name="ui_reminder_exact_title">Your reminder is set</string>
+    <string name="ui_reminder_exact_message">It may arrive a few minutes off. To be reminded exactly on time, allow alarms in the settings.</string>
+    <string name="ui_reminder_open_settings">Open settings</string>
+    <string name="ui_reminder_not_now">Not now</string>
+    <string name="ui_favourite_empty_title">No favorites yet</string>
+    <string name="ui_favourite_empty_message">Open a movie or a series and tap Add to favorites. For a channel, tap the star while you watch it.</string>
+    <string name="ui_state_programme_reminder">Reminder set</string>
+    <string name="ui_action_programme_details">See details</string>
 </resources>

@@ -7,9 +7,15 @@ import com.m3u.data.database.dao.ChannelDao
 import com.m3u.data.database.dao.PlaylistDao
 import com.m3u.data.database.model.AdjacentChannels
 import com.m3u.data.database.model.Channel
+import com.m3u.data.repository.parental.ContentFilter
+import com.m3u.data.repository.parental.ContentRule
+import com.m3u.data.repository.parental.LeftOut
 import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -18,7 +24,12 @@ internal class ChannelRepositoryImpl @Inject constructor(
     private val channelDao: ChannelDao,
     private val playlistDao: PlaylistDao,
     private val settings: Settings,
+    private val contentFilter: ContentFilter,
 ) : ChannelRepository {
+    override val contentRule: Flow<ContentRule> = contentFilter.rule
+    override val leftOutOfSearch: Flow<LeftOut> = contentFilter.leftOutOfSearch
+    override val leftOutOfFavourites: Flow<LeftOut> = contentFilter.leftOutOfFavourites
+
     override fun observe(id: Int): Flow<Channel?> = channelDao
         .observeById(id)
         .catch { emit(null) }
@@ -45,8 +56,14 @@ internal class ChannelRepositoryImpl @Inject constructor(
         Sort.ASC -> channelDao.pagingAllByPlaylistUrlAsc(url, category, query)
         Sort.DESC -> channelDao.pagingAllByPlaylistUrlDesc(url, category, query)
         Sort.RECENTLY -> channelDao.pagingAllByPlaylistUrlRecently(url, category, query)
-        Sort.MIXED -> channelDao.pagingAllByPlaylistUrlMixed(url, query)
+        Sort.MIXED -> error("pagingAllMixed is the one without categories")
     }
+
+    override fun pagingAllMixed(
+        url: String,
+        query: String,
+        leftOut: LeftOut,
+    ): PagingSource<Int, Channel> = channelDao.pagingAllByPlaylistUrlMixed(url, query, leftOut.text)
 
     override suspend fun get(id: Int): Channel? = channelDao.get(id)
 
@@ -122,39 +139,59 @@ internal class ChannelRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun getPlayedRecently(): Channel? {
-        return channelDao.getPlayedRecently()
-    }
+    /** Of a query that failed nothing is known, so nothing is shown. */
+    private fun Flow<List<Channel>>.allowedOnHome(): Flow<List<Channel>> =
+        combine(contentFilter.rule) { channels, rule -> channels.filter(rule::allowsOnHome) }
+            .catch { emit(emptyList()) }
 
-    override fun observePlayedRecently(): Flow<Channel?> = channelDao.observePlayedRecently()
+    override suspend fun getPlayedRecently(): Channel? = observePlayedRecently().first()
+
+    override fun observePlayedRecently(): Flow<Channel?> =
+        observeRecentlyPlayed(limit = 60).map { it.firstOrNull() }
 
     override fun observeContinueWatchingVodAndSeries(): Flow<List<Channel>> =
-        channelDao.observeContinueWatchingVodAndSeries().catch { emit(emptyList()) }
+        channelDao.observeContinueWatchingVodAndSeries().allowedOnHome()
+
+    override fun observeRecentlyPlayed(limit: Int): Flow<List<Channel>> =
+        channelDao.observeRecentlyPlayed(limit).allowedOnHome()
+
+    override suspend fun getVisibleByCategory(
+        playlistUrl: String,
+        category: String,
+        limit: Int,
+    ): List<Channel> = channelDao.getVisibleByCategory(playlistUrl, category, limit)
+
+    override suspend fun getVisibleByRelationIds(
+        playlistUrl: String,
+        relationIds: List<String>,
+    ): List<Channel> =
+        if (relationIds.isEmpty()) emptyList()
+        else channelDao.getVisibleByRelationIds(playlistUrl, relationIds)
 
     override fun observeAllUnseenFavorites(limit: Duration): Flow<List<Channel>> =
         channelDao.observeAllUnseenFavorites(
             limit = limit.inWholeMilliseconds,
             current = Clock.System.now().toEpochMilliseconds()
         )
-            .catch { emit(emptyList()) }
+            .allowedOnHome()
 
     override fun observeAllFavorite(): Flow<List<Channel>> = channelDao.observeAllFavorite()
-        .catch { emit(emptyList()) }
+        .allowedOnHome()
 
-    override fun pagingAllFavorite(sort: Sort): PagingSource<Int, Channel> {
+    override fun pagingAllFavorite(sort: Sort, leftOut: LeftOut): PagingSource<Int, Channel> {
         return when (sort) {
-            Sort.ASC -> channelDao.pagingAllFavoriteAsc()
-            Sort.DESC -> channelDao.pagingAllFavoriteDesc()
-            Sort.RECENTLY -> channelDao.pagingAllFavoriteRecently()
-            else -> channelDao.pagingAllFavorite()
+            Sort.ASC -> channelDao.pagingAllFavoriteAsc(leftOut.text)
+            Sort.DESC -> channelDao.pagingAllFavoriteDesc(leftOut.text)
+            Sort.RECENTLY -> channelDao.pagingAllFavoriteRecently(leftOut.text)
+            else -> channelDao.pagingAllFavorite(leftOut.text)
         }
     }
 
     override fun observeAllHidden(): Flow<List<Channel>> = channelDao.observeAllHidden()
         .catch { emit(emptyList()) }
 
-    override fun search(query: String, playlistUrl: String?): PagingSource<Int, Channel> {
-        return if (playlistUrl == null) channelDao.query(query)
-        else channelDao.queryInPlaylist(playlistUrl, query)
+    override fun search(query: String, leftOut: LeftOut, playlistUrl: String?): PagingSource<Int, Channel> {
+        return if (playlistUrl == null) channelDao.query(query, leftOut.text)
+        else channelDao.queryInPlaylist(playlistUrl, query, leftOut.text)
     }
 }

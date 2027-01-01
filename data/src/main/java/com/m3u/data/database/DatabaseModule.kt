@@ -24,6 +24,10 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 internal object DatabaseModule {
+    /** Only in a public beta deletion test package; nothing leads out of it. */
+    private const val UNPUBLISHED_VERSION = 15
+    private const val WRITE_CACHE_KIB = 8 * 1024
+
     @Provides
     @Singleton
     fun provideDatabase(
@@ -34,22 +38,25 @@ internal object DatabaseModule {
         M3UDatabase::class.java,
         "m3u-database"
     )
-        .fallbackToDestructiveMigration()
+        // Any other version without a migration must fail, not erase what people saved.
+        .fallbackToDestructiveMigrationFrom(dropAllTables = false, UNPUBLISHED_VERSION)
+        .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
         .addCallback(
             object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     super.onCreate(db)
                     ColorSchemeExample.invoke(db)
                 }
+
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    super.onOpen(db)
+                    // For the connection that writes: with the default, a large import keeps
+                    // reading the pages of the indices again.
+                    db.execSQL("PRAGMA cache_size = -$WRITE_CACHE_KIB")
+                }
             }
         )
-        .addMigrations(DatabaseMigrations.MIGRATION_1_2)
-        .addMigrations(DatabaseMigrations.MIGRATION_2_3)
-        .addMigrations(DatabaseMigrations.MIGRATION_7_8)
-        .addMigrations(DatabaseMigrations.MIGRATION_10_11)
-        .addMigrations(DatabaseMigrations.migration22To23(credentialVault))
-        .addMigrations(DatabaseMigrations.MIGRATION_24_25)
-        .addMigrations(DatabaseMigrations.MIGRATION_25_26)
+        .addMigrations(*DatabaseMigrations.all(credentialVault))
         .build()
 
     @Provides

@@ -13,13 +13,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
-import com.m3u.business.playlist.configuration.navigateToPlaylistConfiguration
+import com.m3u.business.foryou.SubjectNavigation
 import com.m3u.business.playlist.navigateToPlaylist
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.preferenceOf
 import com.m3u.core.foundation.wrapper.eventOf
 import com.m3u.smartphone.ui.business.channel.PlayerActivity
 import com.m3u.smartphone.ui.business.configuration.playlistConfigurationScreen
+import com.m3u.smartphone.ui.business.foryou.subjectScreen
 import com.m3u.smartphone.ui.business.playlist.playlistScreen
 import com.m3u.smartphone.ui.common.internal.Events
 import com.m3u.smartphone.ui.material.components.Destination
@@ -52,16 +53,27 @@ fun AppNavHost(
             navigateToPlaylist = { playlist ->
                 navController.navigateToPlaylist(playlist.url)
             },
+            navigateToCategory = { playlist, category ->
+                navController.navigateToPlaylist(playlist.url, category)
+            },
+            navigateToSubject = { subject ->
+                navController.navigate(SubjectNavigation.createSubjectRoute(subject))
+            },
             navigateToChannel = navigateToChannel,
             navigateToSettingPlaylistManagement = {
                 navigateToDestination(Destination.Setting)
                 Events.settingDestination = eventOf(SettingDestination.Playlists)
             },
-            navigateToPlaylistConfiguration = {
-                navController.navigateToPlaylistConfiguration(it.url)
-            },
             showBottomEdgeBlur = showBottomEdgeBlur,
             onNestedDetailVisibilityChanged = onNestedDetailVisibilityChanged,
+        )
+        subjectScreen(
+            navigateToCategory = { playlist, category ->
+                navController.navigateToPlaylist(playlist.url, category)
+            },
+            navigateToChannel = navigateToChannel,
+            onBack = { navController.popBackStack() },
+            contentPadding = contentPadding,
         )
         playlistScreen(
             navigateToChannel = {
@@ -78,6 +90,7 @@ fun AppNavHost(
                     options.toBundle()
                 )
             },
+            onBack = { navController.popBackStack() },
             contentPadding = contentPadding
         )
         playlistConfigurationScreen(

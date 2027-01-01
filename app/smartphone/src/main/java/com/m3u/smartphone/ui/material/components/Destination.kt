@@ -3,10 +3,10 @@ package com.m3u.smartphone.ui.material.components
 import android.os.Parcelable
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Immutable
@@ -27,8 +27,8 @@ enum class Destination(
         iconTextId = string.ui_destination_foryou
     ),
     Favorite(
-        selectedIcon = Icons.Rounded.Collections,
-        unselectedIcon = Icons.Outlined.Collections,
+        selectedIcon = Icons.Rounded.Star,
+        unselectedIcon = Icons.Rounded.StarBorder,
         iconTextId = string.ui_destination_favourite
     ),
     Setting(
@@ -121,4 +121,8 @@ sealed interface SettingDestination : Parcelable {
     @Immutable
     @Parcelize
     data object Optional : SettingDestination
+
+    @Immutable
+    @Parcelize
+    data object ParentalControl : SettingDestination
 }

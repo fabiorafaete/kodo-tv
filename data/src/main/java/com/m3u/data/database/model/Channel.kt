@@ -3,6 +3,7 @@ package com.m3u.data.database.model
 import androidx.compose.runtime.Immutable
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.m3u.annotation.Exclude
 import com.m3u.annotation.Likable
@@ -14,7 +15,9 @@ import io.ktor.http.path
 import kotlinx.serialization.Serializable
 
 @Entity(
-    tableName = "streams"
+    tableName = "streams",
+    // Not the title too: a category without an order of its own would no longer follow the playlist.
+    indices = [Index(value = ["playlist_url", "group"])]
 )
 @Immutable
 @Serializable
@@ -48,7 +51,7 @@ data class Channel(
     @ColumnInfo(name = "hidden", defaultValue = "0")
     @Exclude
     val hidden: Boolean = false,
-    @ColumnInfo(name = "seen", defaultValue = "0")
+    @ColumnInfo(name = "seen", defaultValue = "0", index = true)
     @Exclude
     val seen: Long = 0L,
     @ColumnInfo(name = "relation_id", defaultValue = "NULL")

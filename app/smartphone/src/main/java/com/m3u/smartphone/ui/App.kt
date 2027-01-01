@@ -111,12 +111,16 @@ import com.m3u.smartphone.ui.business.channel.PlayerActivity
 import com.m3u.smartphone.ui.business.playlist.components.ChannelGallery
 import com.m3u.smartphone.ui.common.AppNavHost
 import com.m3u.smartphone.ui.common.connect.RemoteControlSheet
+import com.m3u.smartphone.ui.common.title.isFavourite
 import com.m3u.smartphone.ui.common.update.AppUpdateBar
 import com.m3u.smartphone.ui.common.rememberVoiceSearch
 import com.m3u.smartphone.ui.common.tv.TvBar
 import com.m3u.smartphone.ui.common.tv.TvSheet
 import com.m3u.smartphone.ui.common.connect.RemoteControlSheetValue
 import com.m3u.smartphone.ui.common.helper.LocalHelper
+import com.m3u.smartphone.ui.common.title.FilmSheet
+import com.m3u.smartphone.ui.common.title.TitleViewModel
+import com.m3u.smartphone.ui.common.title.detailsOf
 import com.m3u.smartphone.ui.common.helper.Metadata
 import com.m3u.smartphone.ui.material.components.Destination
 import com.m3u.smartphone.ui.material.components.EpisodesBottomSheet
@@ -145,6 +149,7 @@ import kotlinx.coroutines.launch
 fun App(
     modifier: Modifier = Modifier,
     viewModel: AppViewModel = hiltViewModel(),
+    titles: TitleViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
     val searchPlaylist by viewModel.searchPlaylist.collectAsStateWithLifecycle()
@@ -158,6 +163,8 @@ fun App(
         searchPlaylist = searchPlaylist,
         onSearchInside = viewModel::searchInside,
         isSeries = viewModel::isSeries,
+        isFilm = viewModel::isFilm,
+        titles = titles,
         series = series,
         episodes = episodes,
         onSeries = { viewModel.series.value = it },
@@ -187,6 +194,8 @@ private fun AppImpl(
     searchPlaylist: Playlist?,
     onSearchInside: (playlistUrl: String?) -> Unit,
     isSeries: suspend (Channel) -> Boolean,
+    isFilm: suspend (Channel) -> Boolean,
+    titles: TitleViewModel,
     series: Channel?,
     episodes: Resource<List<XtreamEpisodeInfo>>,
     onSeries: (Channel?) -> Unit,
@@ -351,11 +360,13 @@ private fun AppImpl(
         searchPlaylist = searchPlaylist,
         onSearchResult = { channel ->
             coroutineScope.launch {
-                if (isSeries(channel)) {
-                    onSeries(channel)
-                } else {
-                    helper.play(MediaCommand.Common(channel.id))
-                    navigateToChannel()
+                when {
+                    isSeries(channel) -> onSeries(channel)
+                    isFilm(channel) -> titles.open(channel)
+                    else -> {
+                        helper.play(MediaCommand.Common(channel.id))
+                        navigateToChannel()
+                    }
                 }
             }
         },
@@ -521,6 +532,18 @@ private fun AppImpl(
             readProgress = readEpisodeProgress,
             onRefresh = onRefreshEpisodes,
             onDismissRequest = { onSeries(null) },
+            details = titles.detailsOf(series),
+            isFavourite = titles.isFavourite(series),
+            onFavourite = { series?.let(titles::favourite) },
+        )
+        FilmSheet(
+            viewModel = titles,
+            onPlay = { film, fromTheStart ->
+                coroutineScope.launch {
+                    helper.play(MediaCommand.Common(film.id), fromTheStart)
+                    navigateToChannel()
+                }
+            }
         )
     }
 }
@@ -573,7 +596,13 @@ private fun AppContent(
             searchBarState = searchBarState,
             textFieldState = textFieldState,
             onSearch = { coroutineScope.launch { searchBarState.animateToCollapsed() } },
-            placeholder = { Text(searchPlaceholder(searchPlaylist)) },
+            placeholder = {
+                Text(
+                    text = searchPlaceholder(searchPlaylist),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
             leadingIcon = {
                 if (searchBarState.currentValue == SearchBarValue.Expanded) {
                     IconButton(

@@ -13,6 +13,7 @@ import com.m3u.business.playlist.PlaylistNavigation
 
 fun NavGraphBuilder.playlistScreen(
     navigateToChannel: () -> Unit,
+    onBack: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     composable(
@@ -20,7 +21,11 @@ fun NavGraphBuilder.playlistScreen(
         arguments = listOf(
             navArgument(PlaylistNavigation.TYPE_URL) {
                 type = NavType.StringType
-            }
+            },
+            navArgument(PlaylistNavigation.TYPE_CATEGORY) {
+                type = NavType.StringType
+                nullable = true
+            },
         ),
         enterTransition = { slideInVertically { it } },
         exitTransition = { fadeOut() },
@@ -29,6 +34,7 @@ fun NavGraphBuilder.playlistScreen(
     ) {
         PlaylistRoute(
             navigateToChannel = navigateToChannel,
+            onBack = onBack,
             contentPadding = contentPadding
         )
     }

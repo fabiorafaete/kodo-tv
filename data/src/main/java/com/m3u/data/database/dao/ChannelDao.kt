@@ -1,6 +1,7 @@
 package com.m3u.data.database.dao
 
 import androidx.paging.PagingSource
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
@@ -193,31 +194,71 @@ interface ChannelDao {
         }
     }
 
+    /** In the order the playlist has them. */
+    suspend fun getCategoriesByPlaylistUrl(playlistUrl: String, query: String): List<String> =
+        if (query.isEmpty()) getAllCategoriesByPlaylistUrl(playlistUrl)
+        else getMatchingCategoriesByPlaylistUrl(playlistUrl, query)
+
+    /** In the order the playlist has them. */
+    fun observeCategoriesByPlaylistUrl(playlistUrl: String, query: String): Flow<List<String>> =
+        if (query.isEmpty()) observeAllCategoriesByPlaylistUrl(playlistUrl)
+        else observeMatchingCategoriesByPlaylistUrl(playlistUrl, query)
+
     @Query(
         """
-            SELECT DISTINCT `group`
+            SELECT `group`
+            FROM streams
+            WHERE playlist_url = :playlistUrl
+            GROUP BY `group`
+            ORDER BY MIN(id)
+        """
+    )
+    suspend fun getAllCategoriesByPlaylistUrl(playlistUrl: String): List<String>
+
+    @Query(
+        """
+            SELECT `group`
+            FROM streams
+            WHERE playlist_url = :playlistUrl
+            GROUP BY `group`
+            ORDER BY MIN(id)
+        """
+    )
+    fun observeAllCategoriesByPlaylistUrl(playlistUrl: String): Flow<List<String>>
+
+    // The plus keeps SQLite from walking the index by group, which jumps all over the table for the titles.
+    @Query(
+        """
+            SELECT `group`
             FROM streams
             WHERE playlist_url = :playlistUrl
             AND title LIKE '%'||:query||'%'
+            GROUP BY +`group`
+            ORDER BY MIN(id)
         """
     )
-    suspend fun getCategoriesByPlaylistUrl(
+    suspend fun getMatchingCategoriesByPlaylistUrl(
         playlistUrl: String,
         query: String
     ): List<String>
 
     @Query(
         """
-            SELECT DISTINCT `group`
+            SELECT `group`
             FROM streams
             WHERE playlist_url = :playlistUrl
             AND title LIKE '%'||:query||'%'
+            GROUP BY +`group`
+            ORDER BY MIN(id)
         """
     )
-    fun observeCategoriesByPlaylistUrl(
+    fun observeMatchingCategoriesByPlaylistUrl(
         playlistUrl: String,
         query: String
     ): Flow<List<String>>
+
+    @Query("SELECT playlist_url, `group` FROM streams GROUP BY playlist_url, `group`")
+    fun observeCategoriesOfAll(): Flow<List<PlaylistCategory>>
 
     @Delete
     suspend fun delete(channel: Channel)
@@ -267,17 +308,11 @@ interface ChannelDao {
     @Query("SELECT url FROM streams WHERE playlist_url = :playlistUrl AND (favourite = 1 OR hidden = 1)")
     suspend fun getFavOrHiddenUrlsByPlaylistUrl(playlistUrl: String): List<String>
 
-    @Query("SELECT * FROM streams WHERE seen != 0 ORDER BY seen DESC LIMIT 1")
-    suspend fun getPlayedRecently(): Channel?
-
-    @Query("SELECT * FROM streams WHERE seen != 0 ORDER BY seen DESC LIMIT 1")
-    fun observePlayedRecently(): Flow<Channel?>
-
     @Query(
         """
         SELECT s.* FROM streams s
         INNER JOIN playlists p ON s.playlist_url = p.url
-        WHERE s.seen != 0 AND s.hidden = 0
+        WHERE s.seen > 0 AND s.hidden = 0
         AND (
             p.source != 'xtream'
             OR p.url LIKE '%type=vod%'
@@ -288,6 +323,33 @@ interface ChannelDao {
         """
     )
     fun observeContinueWatchingVodAndSeries(): Flow<List<Channel>>
+
+    @Query("SELECT * FROM streams WHERE seen > 0 AND hidden = 0 ORDER BY seen DESC LIMIT :limit")
+    fun observeRecentlyPlayed(limit: Int): Flow<List<Channel>>
+
+    /** The first ones, in the order the playlist has them. */
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE playlist_url = :playlistUrl
+        AND `group` = :category
+        AND hidden = 0
+        ORDER BY id
+        LIMIT :limit
+        """
+    )
+    suspend fun getVisibleByCategory(playlistUrl: String, category: String, limit: Int): List<Channel>
+
+    @Query(
+        """
+        SELECT * FROM streams
+        WHERE playlist_url = :playlistUrl
+        AND relation_id IN (:relationIds)
+        AND hidden = 0
+        ORDER BY id
+        """
+    )
+    suspend fun getVisibleByRelationIds(playlistUrl: String, relationIds: List<String>): List<Channel>
 
     @Query("SELECT * FROM streams WHERE id = :id")
     suspend fun get(id: Int): Channel?
@@ -354,7 +416,7 @@ interface ChannelDao {
     @Query("SELECT * FROM streams WHERE id = :id")
     fun observeById(id: Int): Flow<Channel?>
 
-    @Query("SELECT * FROM streams WHERE playlist_url = :playlistUrl LIMIT 1500")
+    @Query("SELECT * FROM streams WHERE playlist_url = :playlistUrl ORDER BY id LIMIT 1500")
     fun observeAllByPlaylistUrl(playlistUrl: String): Flow<List<Channel>>
 
     @Query("SELECT DISTINCT relation_id FROM streams WHERE playlist_url = :playlistUrl AND relation_id IS NOT NULL")
@@ -378,6 +440,8 @@ interface ChannelDao {
             WHERE playlist_url = :url
             AND title LIKE '%'||:query||'%'
             AND `group` = :category
+            AND hidden = 0
+            ORDER BY id
         """
     )
     fun pagingAllByPlaylistUrl(
@@ -392,6 +456,7 @@ interface ChannelDao {
             WHERE playlist_url = :url
             AND title LIKE '%'||:query||'%'
             AND `group` = :category
+            AND hidden = 0
             ORDER BY title ASC
         """
     )
@@ -407,6 +472,7 @@ interface ChannelDao {
             WHERE playlist_url = :url
             AND title LIKE '%'||:query||'%'
             AND `group` = :category
+            AND hidden = 0
             ORDER BY title DESC
         """
     )
@@ -422,7 +488,8 @@ interface ChannelDao {
             WHERE playlist_url = :url
             AND title LIKE '%'||:query||'%'
             AND `group` = :category
-            ORDER BY seen DESC
+            AND hidden = 0
+            ORDER BY seen DESC, id
         """
     )
     fun pagingAllByPlaylistUrlRecently(
@@ -436,11 +503,15 @@ interface ChannelDao {
             SELECT * FROM streams 
             WHERE playlist_url = :url
             AND title LIKE '%'||:query||'%'
+            AND hidden = 0
+            AND instr(:leftOut, char(10) || playlist_url || char(9) || `group` || char(10)) = 0
+            ORDER BY id
         """
     )
     fun pagingAllByPlaylistUrlMixed(
         url: String,
-        query: String
+        query: String,
+        leftOut: String
     ): PagingSource<Int, Channel>
 
     @Query("SELECT COUNT(playlist_url) FROM streams WHERE playlist_url = :playlistUrl")
@@ -449,7 +520,7 @@ interface ChannelDao {
     @Query("SELECT COUNT(playlist_url) FROM streams WHERE playlist_url = :playlistUrl")
     suspend fun getCountByPlaylistUrl(playlistUrl: String): Int
 
-    @Query("SELECT * FROM streams WHERE favourite = 1 AND seen + :limit < :current ORDER BY seen")
+    @Query("SELECT * FROM streams WHERE favourite = 1 AND seen + :limit < :current ORDER BY seen, id")
     fun observeAllUnseenFavorites(
         limit: Long,
         current: Long
@@ -489,10 +560,13 @@ interface ChannelDao {
         """
             SELECT * FROM streams WHERE 1
             AND title LIKE '%'||:query||'%'
+            AND hidden = 0
+            AND instr(:leftOut, char(10) || playlist_url || char(9) || `group` || char(10)) = 0
         """
     )
     fun query(
-        query: String
+        query: String,
+        leftOut: String
     ): PagingSource<Int, Channel>
 
     @Query(
@@ -500,45 +574,53 @@ interface ChannelDao {
             SELECT * FROM streams
             WHERE playlist_url = :playlistUrl
             AND title LIKE '%'||:query||'%'
+            AND hidden = 0
+            AND instr(:leftOut, char(10) || playlist_url || char(9) || `group` || char(10)) = 0
+            ORDER BY id
         """
     )
     fun queryInPlaylist(
         playlistUrl: String,
-        query: String
+        query: String,
+        leftOut: String
     ): PagingSource<Int, Channel>
 
     @Query(
         """
             SELECT * FROM streams WHERE 1
             AND favourite = 1
+            AND instr(:leftOut, char(10) || playlist_url || char(9) || `group` || char(10)) = 0
         """
     )
-    fun pagingAllFavorite(): PagingSource<Int, Channel>
+    fun pagingAllFavorite(leftOut: String): PagingSource<Int, Channel>
     @Query(
         """
             SELECT * FROM streams WHERE 1
             AND favourite = 1
+            AND instr(:leftOut, char(10) || playlist_url || char(9) || `group` || char(10)) = 0
             ORDER BY title ASC
             
         """
     )
-    fun pagingAllFavoriteAsc(): PagingSource<Int, Channel>
+    fun pagingAllFavoriteAsc(leftOut: String): PagingSource<Int, Channel>
     @Query(
         """
             SELECT * FROM streams WHERE 1
             AND favourite = 1
+            AND instr(:leftOut, char(10) || playlist_url || char(9) || `group` || char(10)) = 0
             ORDER BY title DESC
         """
     )
-    fun pagingAllFavoriteDesc(): PagingSource<Int, Channel>
+    fun pagingAllFavoriteDesc(leftOut: String): PagingSource<Int, Channel>
     @Query(
         """
             SELECT * FROM streams WHERE 1
             AND favourite = 1
-            ORDER BY seen DESC
+            AND instr(:leftOut, char(10) || playlist_url || char(9) || `group` || char(10)) = 0
+            ORDER BY seen DESC, id
         """
     )
-    fun pagingAllFavoriteRecently(): PagingSource<Int, Channel>
+    fun pagingAllFavoriteRecently(leftOut: String): PagingSource<Int, Channel>
     @Query(
         """
             SELECT * FROM streams WHERE 1
@@ -547,6 +629,13 @@ interface ChannelDao {
     )
     fun pagingAll(query: String): PagingSource<Int, Channel>
 }
+
+data class PlaylistCategory(
+    @ColumnInfo(name = "playlist_url")
+    val playlistUrl: String,
+    @ColumnInfo(name = "group")
+    val category: String,
+)
 
 data class ChannelUrl(
     val id: Int,

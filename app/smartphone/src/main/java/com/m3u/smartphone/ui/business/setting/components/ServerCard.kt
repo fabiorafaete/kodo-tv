@@ -53,13 +53,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.m3u.business.setting.PlaylistServer
 import com.m3u.business.setting.PlaylistsUpdateState
 import com.m3u.business.setting.ServerRemovalState
+import com.m3u.business.setting.canUpdate
 import com.m3u.data.database.model.DataSource
 import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.isSeries
 import com.m3u.data.database.model.isVod
+import com.m3u.data.repository.playlist.PlaylistServer
 import com.m3u.data.worker.playlistWorkTag
 import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.material.ktx.rememberUiBidiFormatter

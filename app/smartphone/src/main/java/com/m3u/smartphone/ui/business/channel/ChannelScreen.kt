@@ -1,6 +1,5 @@
 package com.m3u.smartphone.ui.business.channel
 
-import android.Manifest
 import android.content.Intent
 import android.graphics.Rect
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,7 +35,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
-import com.google.accompanist.permissions.rememberPermissionState
 import androidx.media3.common.Player.STATE_BUFFERING
 import androidx.media3.common.Player.STATE_ENDED
 import com.m3u.business.channel.ChannelViewModel
@@ -55,6 +53,7 @@ import com.m3u.smartphone.ui.business.channel.components.Paddings
 import com.m3u.smartphone.ui.business.channel.components.MaskGestureValuePanel
 import com.m3u.smartphone.ui.business.channel.components.PlayerPanel
 import com.m3u.smartphone.ui.common.helper.LocalHelper
+import com.m3u.smartphone.ui.common.reminder.rememberReminderPermission
 import com.m3u.smartphone.ui.common.tv.TvSheet
 import com.m3u.smartphone.ui.common.helper.OnPipModeChanged
 import com.m3u.smartphone.ui.material.components.Player
@@ -66,7 +65,6 @@ import com.m3u.smartphone.ui.material.components.mask.MaskState
 import com.m3u.smartphone.ui.material.components.mask.rememberMaskState
 import com.m3u.smartphone.ui.material.components.rememberPlayerState
 import com.m3u.smartphone.ui.material.components.rememberPullPanelLayoutState
-import com.m3u.smartphone.ui.material.ktx.checkPermissionOrRationale
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -88,8 +86,7 @@ fun ChannelRoute(
 
     val zappingMode by preferenceOf(PreferencesKeys.ZAPPING_MODE)
 
-    val requestIgnoreBatteryOptimizations =
-        rememberPermissionState(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+    val withReminderPermission = rememberReminderPermission()
 
     val playerState: PlayerState by viewModel.playerState.collectAsStateWithLifecycle()
     val channel by viewModel.channel.collectAsStateWithLifecycle()
@@ -112,7 +109,7 @@ fun ChannelRoute(
     val programmeNow by viewModel.programmeNow.collectAsStateWithLifecycle()
     val programmeRange by viewModel.programmeRange.collectAsStateWithLifecycle()
 
-    val programmeReminderIds by viewModel.programmeReminderIds.collectAsStateWithLifecycle()
+    val reminderStarts by viewModel.reminderStarts.collectAsStateWithLifecycle()
 
     var speed by remember { mutableFloatStateOf(1f) }
     var isPipMode by remember { mutableStateOf(false) }
@@ -234,11 +231,9 @@ fun ChannelRoute(
                 channels = channels,
                 programmes = programmes,
                 programmeRange = programmeRange,
-                programmeReminderIds = programmeReminderIds,
+                reminderStarts = reminderStarts,
                 onRemindProgramme = {
-                    requestIgnoreBatteryOptimizations.checkPermissionOrRationale {
-                        viewModel.onRemindProgramme(it)
-                    }
+                    withReminderPermission { viewModel.onRemindProgramme(it) }
                 },
                 onCancelRemindProgramme = viewModel::onCancelRemindProgramme,
                 onRequestClosed = { pullPanelLayoutState.collapse() }

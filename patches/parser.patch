@@ -1,8 +1,8 @@
 diff --git a/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt b/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt
-index e734dd5..6f9bbc5 100644
+index e734dd5..4b0e360 100644
 --- a/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt
 +++ b/xtream/src/main/kotlin/dev/oxyroid/parser/xtream/XtreamModels.kt
-@@ -1,60 +1,130 @@
+@@ -1,60 +1,131 @@
  package dev.oxyroid.parser.xtream
  
 +import kotlinx.serialization.ExperimentalSerializationApi
@@ -15,6 +15,7 @@ index e734dd5..6f9bbc5 100644
 +import kotlinx.serialization.encoding.Decoder
 +import kotlinx.serialization.encoding.Encoder
 +import kotlinx.serialization.json.JsonDecoder
++import kotlinx.serialization.json.JsonElement
 +import kotlinx.serialization.json.JsonNull
 +import kotlinx.serialization.json.JsonPrimitive
 +import kotlinx.serialization.json.contentOrNull
@@ -133,7 +134,7 @@ index e734dd5..6f9bbc5 100644
      @SerialName("parent_id")
      val parentId: Int?,
  )
-@@ -77,28 +147,37 @@ data class XtreamInfo(
+@@ -77,28 +148,37 @@ data class XtreamInfo(
  ) {
      @Serializable
      data class ServerInfo(
@@ -171,6 +172,16 @@ index e734dd5..6f9bbc5 100644
          @SerialName("username")
          val username: String? = null,
      )
+@@ -108,6 +188,9 @@ data class XtreamInfo(
+ data class XtreamChannelInfo(
+     @SerialName("episodes")
+     val episodes: Map<String, List<Episode>> = emptyMap(),
++    /** As it came: servers disagree about the types, and send an empty list instead of nothing. */
++    @SerialName("info")
++    val info: JsonElement? = null,
+ ) {
+     @Serializable
+     data class Episode(
 diff --git a/xtream/src/test/kotlin/dev/oxyroid/parser/xtream/XtreamParserImplTest.kt b/xtream/src/test/kotlin/dev/oxyroid/parser/xtream/XtreamParserImplTest.kt
 index cd17b45..0a185d6 100644
 --- a/xtream/src/test/kotlin/dev/oxyroid/parser/xtream/XtreamParserImplTest.kt

@@ -4,15 +4,10 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
@@ -20,24 +15,15 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import com.m3u.core.foundation.util.basic.title
-import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.Channel
 import com.m3u.i18n.R.string
-import androidx.compose.material3.IconButton
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 
 @Immutable
 sealed class MediaSheetValue {
-    data class ForyouScreen(
-        val playlist: Playlist? = null
-    ) : MediaSheetValue()
-
     data class PlaylistScreen(
         val channel: Channel? = null
     ) : MediaSheetValue()
@@ -53,19 +39,15 @@ fun MediaSheet(
     value: MediaSheetValue,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    onUnsubscribePlaylist: (Playlist) -> Unit = { noImpl() },
-    onPlaylistConfiguration: (Playlist) -> Unit = { noImpl() },
     onFavoriteChannel: (Channel) -> Unit = { noImpl() },
     onHideChannel: (Channel) -> Unit = { noImpl() },
     onSaveChannelCover: (Channel) -> Unit = { noImpl() },
     onCreateShortcut: (Channel) -> Unit = { noImpl() }
 ) {
     val spacing = LocalSpacing.current
-    val clipboardManager = LocalClipboardManager.current
 
     val sheetState = rememberModalBottomSheetState()
     val visible = when (value) {
-        is MediaSheetValue.ForyouScreen -> value.playlist != null
         is MediaSheetValue.PlaylistScreen -> value.channel != null
         is MediaSheetValue.FavoriteScreen -> value.channel != null
     }
@@ -75,11 +57,6 @@ fun MediaSheet(
         shouldDismissOnBackPress = false,
         header = {
             when (value) {
-                is MediaSheetValue.ForyouScreen -> ForyouScreenMediaSheetHeaderImpl(
-                    playlist = value.playlist,
-                    onPlaylistConfiguration = onPlaylistConfiguration
-                )
-
                 is MediaSheetValue.PlaylistScreen -> PlaylistScreenMediaSheetHeaderImpl(
                     channel = value.channel
                 )
@@ -95,28 +72,6 @@ fun MediaSheet(
                 modifier = Modifier.padding(spacing.medium)
             ) {
                 when (value) {
-                    is MediaSheetValue.ForyouScreen -> {
-                        value.playlist?.let { playlist ->
-                            val playlistUrl = playlist.url
-                            MediaSheetItem(
-                                stringRes = string.feat_foryou_unsubscribe_playlist,
-                                onClick = {
-                                    onUnsubscribePlaylist(playlist)
-                                    onDismissRequest()
-                                }
-                            )
-                            MediaSheetItem(
-                                stringRes = string.feat_foryou_copy_playlist_url,
-                                onClick = {
-                                    clipboardManager.setText(
-                                        AnnotatedString(playlistUrl)
-                                    )
-                                    onDismissRequest()
-                                }
-                            )
-                        }
-                    }
-
                     is MediaSheetValue.PlaylistScreen -> {
                         value.channel?.let {
                             MediaSheetItem(
@@ -176,46 +131,6 @@ fun MediaSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier
     )
-}
-
-@Composable
-private fun RowScope.ForyouScreenMediaSheetHeaderImpl(
-    playlist: Playlist?,
-    onPlaylistConfiguration: (Playlist) -> Unit,
-) {
-    val spacing = LocalSpacing.current
-    playlist?.let {
-        Row {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(spacing.extraSmall),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(
-                    text = it.title,
-                    style = MaterialTheme.typography.titleLarge
-                )
-                it.userAgent?.ifEmpty { null }?.let { ua ->
-                    Text(
-                        text = ua,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LocalContentColor.current.copy(0.38f),
-                        maxLines = 1,
-                        fontFamily = FontFamilies.LexendExa,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = { onPlaylistConfiguration(playlist) }
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null
-                )
-            }
-        }
-    }
 }
 
 @Composable

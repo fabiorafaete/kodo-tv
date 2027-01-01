@@ -1,6 +1,5 @@
 package com.m3u.business.channel
 
-import android.annotation.SuppressLint
 import android.media.AudioManager
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -13,9 +12,6 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.WorkQuery
 import com.m3u.core.foundation.wrapper.Sort
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.DataSource
@@ -24,6 +20,8 @@ import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProgrammeRange
 import com.m3u.data.database.model.isSeries
 import com.m3u.data.database.model.isVod
+import com.m3u.data.reminder.ReminderRepository
+import com.m3u.data.reminder.find
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.programme.ChannelWithProgramme
@@ -37,9 +35,7 @@ import com.m3u.data.service.currentTracks
 import com.m3u.data.service.tracks
 import com.m3u.data.tv.cast.TvCast
 import com.m3u.data.tv.cast.TvSession
-import com.m3u.data.worker.ProgrammeReminder
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -65,7 +61,7 @@ class ChannelViewModel @Inject constructor(
     private val playerManager: PlayerManager,
     private val audioManager: AudioManager,
     private val programmeRepository: ProgrammeRepository,
-    private val workManager: WorkManager,
+    private val reminderRepository: ReminderRepository,
     private val tvCast: TvCast,
 ) : ViewModel() {
 
@@ -214,42 +210,30 @@ class ChannelViewModel @Inject constructor(
 
     fun onScreenVisible(isVisible: Boolean) = playerManager.onScreenVisible(isVisible)
 
-    val programmeReminderIds: StateFlow<List<Int>> = workManager.getWorkInfosFlow(
-        WorkQuery.fromStates(
-            WorkInfo.State.ENQUEUED
-        )
-    )
-        .map { infos: List<WorkInfo> ->
-            infos
-                .filter { ProgrammeReminder.TAG in it.tags }
-                .mapNotNull { info -> ProgrammeReminder.readProgrammeId(info.tags) }
+    /** When the programmes of this channel that have a reminder start. */
+    val reminderStarts: StateFlow<Set<Long>> = channel
+        .combine(reminderRepository.reminders) { channel, reminders ->
+            if (channel == null) emptySet()
+            else reminders.mapNotNullTo(mutableSetOf()) { reminder ->
+                reminder.start.takeIf { reminders.find(channel.url, it) != null }
+            }
         }
         .stateIn(
             scope = viewModelScope,
-            initialValue = emptyList(),
-            started = SharingStarted.Lazily
+            initialValue = emptySet(),
+            started = SharingStarted.WhileSubscribed(5_000L)
         )
 
     fun onRemindProgramme(programme: Programme) {
-        ProgrammeReminder(
-            workManager = workManager,
-            programmeId = programme.id,
-            programmeStart = programme.start
-        )
+        val channel = channel.value ?: return
+        viewModelScope.launch {
+            reminderRepository.remind(channel, programme.title, programme.start, programme.end)
+        }
     }
 
-    @SuppressLint("RestrictedApi")
     fun onCancelRemindProgramme(programme: Programme) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val infos = workManager
-                .getWorkInfos(WorkQuery.fromStates(WorkInfo.State.ENQUEUED))
-                .get()
-                .filter { ProgrammeReminder.TAG in it.tags }
-                .filter { info -> ProgrammeReminder.readProgrammeId(info.tags) == programme.id }
-            infos.forEach {
-                workManager.cancelWorkById(it.id)
-            }
-        }
+        val channel = channel.value ?: return
+        viewModelScope.launch { reminderRepository.forget(channel, programme.start) }
     }
 
     // the channels which is in the same category with the current channel

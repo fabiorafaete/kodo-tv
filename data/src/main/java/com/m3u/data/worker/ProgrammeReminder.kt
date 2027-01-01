@@ -9,20 +9,16 @@ import android.media.RingtoneManager
 import androidx.core.graphics.drawable.toBitmapOrNull
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.work.workDataOf
 import com.m3u.data.R
 import com.m3u.data.repository.media.MediaRepository
 import com.m3u.data.repository.programme.ProgrammeRepository
 import com.m3u.i18n.R.string
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.time.Clock
 
+/** Only for reminders set before 1.0.8: new ones are in [com.m3u.data.reminder.ReminderRepository]. */
 @HiltWorker
 class ProgrammeReminder @AssistedInject constructor(
     @Assisted private val context: Context,
@@ -80,32 +76,6 @@ class ProgrammeReminder @AssistedInject constructor(
     companion object {
         private const val CHANNEL_ID = "reminder_channel"
         private const val PROGRAMME_ID = "programme_id"
-        fun readProgrammeId(tags: Collection<String>): Int? = tags.find {
-            it.startsWith("id=")
-        }
-            ?.drop(3)
-            ?.toIntOrNull()
-
-        const val TAG = CHANNEL_ID
         private val ATOMIC_NOTIFICATION_ID = AtomicInteger()
-
-        operator fun invoke(
-            workManager: WorkManager,
-            programmeId: Int,
-            programmeStart: Long
-        ) {
-            val now = Clock.System.now().toEpochMilliseconds()
-            if (now > programmeStart) return
-            val data = workDataOf(
-                PROGRAMME_ID to programmeId
-            )
-            val request = OneTimeWorkRequestBuilder<ProgrammeReminder>()
-                .addTag(TAG)
-                .addTag("id=$programmeId")
-                .setInputData(data)
-                .setInitialDelay(programmeStart - now, TimeUnit.MILLISECONDS)
-                .build()
-            workManager.enqueue(request)
-        }
     }
 }

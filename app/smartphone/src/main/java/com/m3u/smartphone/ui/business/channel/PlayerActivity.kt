@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.PowerManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +21,7 @@ import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.service.MediaCommand
 import com.m3u.data.tv.cast.TvCast
+import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.common.helper.Helper
 import com.m3u.smartphone.ui.common.internal.Toolkit
 import com.m3u.smartphone.ui.common.tv.sendVolumeButtonsTo
@@ -28,6 +30,7 @@ import com.m3u.smartphone.ui.material.model.LocalHazeState
 import dagger.hilt.android.AndroidEntryPoint
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -82,6 +85,15 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             combine(viewModel.playerState, viewModel.tv, ::Pair)
                 .collect { (state, tv) -> mirror.update(state, isOnTv = tv != null) }
+        }
+        lifecycleScope.launch {
+            // It may lock while the video is open, or a shortcut may ask for what is locked.
+            combine(channelRepository.contentRule, viewModel.channel, ::Pair).first { (rule, channel) ->
+                channel != null && !rule.allows(channel)
+            }
+            Toast.makeText(this@PlayerActivity, string.feat_parental_blocked, Toast.LENGTH_LONG).show()
+            viewModel.destroy()
+            finish()
         }
         addOnPictureInPictureModeChangedListener {
             if (it.isInPictureInPictureMode) inPictureInPicture += this else inPictureInPicture -= this

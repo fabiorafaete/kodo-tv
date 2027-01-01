@@ -38,6 +38,7 @@ import com.m3u.data.database.model.isSeries
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.media.MediaRepository
+import com.m3u.data.repository.parental.LeftOut
 import com.m3u.data.repository.playlist.PlaylistRepository
 import com.m3u.data.repository.playlist.PlaylistRefreshReason
 import com.m3u.data.repository.programme.ChannelWithProgramme
@@ -92,6 +93,9 @@ class PlaylistViewModel @Inject constructor(
 
     val playlistUrl: StateFlow<String> = savedStateHandle
         .getStateFlow(PlaylistNavigation.TYPE_URL, "")
+
+    /** The category to open at, once. */
+    val initialCategory: String? = savedStateHandle[PlaylistNavigation.TYPE_CATEGORY]
 
     val playlist: StateFlow<Playlist?> = playlistUrl.flatMapLatest {
         playlistRepository.observe(it)
@@ -252,6 +256,7 @@ class PlaylistViewModel @Inject constructor(
         val query: String,
         val sort: Sort,
         val categories: List<String>,
+        val leftOut: LeftOut?,
     )
 
     @OptIn(FlowPreview::class)
@@ -287,25 +292,26 @@ class PlaylistViewModel @Inject constructor(
         playlistUrl,
         categories,
         query,
-        sort
-    ) { playlistUrl, categories, query, sort ->
+        sort,
+        // Only without categories, where nobody chose what to see.
+        sort.flatMapLatest { sort ->
+            if (sort == Sort.MIXED) channelRepository.leftOutOfSearch else flowOf(null)
+        },
+    ) { playlistUrl, categories, query, sort, leftOut ->
         ChannelParameters(
             playlistUrl = playlistUrl,
             query = query,
             sort = sort,
             categories = categories,
+            leftOut = leftOut,
         )
     }
-        .mapLatest { (playlistUrl, query, sort, categories) ->
+        .mapLatest { (playlistUrl, query, sort, categories, leftOut) ->
             if (sort == Sort.MIXED) {
+                if (leftOut == null) return@mapLatest emptyMap()
                 mapOf(
                     "" to Pager(PagingConfig(15)) {
-                        channelRepository.pagingAllByPlaylistUrl(
-                            playlistUrl,
-                            "",
-                            query,
-                            sort
-                        )
+                        channelRepository.pagingAllMixed(playlistUrl, query, leftOut)
                     }
                         .flow
                         .cachedIn(viewModelScope)

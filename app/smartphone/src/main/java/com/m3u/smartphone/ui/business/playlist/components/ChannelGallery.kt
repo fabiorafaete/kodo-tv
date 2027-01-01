@@ -20,6 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -27,6 +30,7 @@ import androidx.paging.compose.itemKey
 import com.m3u.data.repository.programme.ChannelWithProgramme
 import com.m3u.data.database.model.Channel
 import com.m3u.core.foundation.components.CircularProgressIndicator
+import com.m3u.i18n.R.string
 import com.m3u.smartphone.ui.material.ktx.plus
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import kotlinx.coroutines.delay
@@ -60,6 +64,7 @@ internal fun ChannelGallery(
     }
 
     val channels = channels.collectAsLazyPagingItems()
+    val loadingString = stringResource(string.ui_state_loading)
 
     val currentReloadThumbnail by rememberUpdatedState(reloadThumbnail)
     val currentSyncThumbnail by rememberUpdatedState(syncThumbnail)
@@ -119,7 +124,10 @@ internal fun ChannelGallery(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(4 / 3f)
+                            .aspectRatio(if (isVodOrSeriesPlaylist) 2 / 3f else 4 / 3f)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = loadingString
+                            }
                     ) {
                         CircularProgressIndicator()
                     }

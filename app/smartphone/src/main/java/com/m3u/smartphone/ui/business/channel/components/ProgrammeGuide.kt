@@ -7,11 +7,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,16 +50,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastAny
-import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.zIndex
 import androidx.constraintlayout.compose.ConstraintLayout
 import androidx.paging.compose.LazyPagingItems
@@ -94,10 +96,10 @@ internal fun ProgramGuide(
     isPanelExpanded: Boolean,
     programmes: LazyPagingItems<Programme>,
     range: ProgrammeRange,
-    programmeReminderIds: List<Int>,
+    reminderStarts: Set<Long>,
     modifier: Modifier = Modifier,
     minaBoxState: MinaBoxState = rememberSaveableMinaBoxState(),
-    height: Float = 256f,
+    height: Float = rememberHourHeight(),
     padding: Float = 16f,
     currentTimelineHeight: Float = 48f,
     scrollOffset: Int = -120,
@@ -109,17 +111,16 @@ internal fun ProgramGuide(
     val coroutineScope = rememberCoroutineScope()
 
     var zoom: Zoom by remember { mutableStateOf(Zoom.DEFAULT) }
+    val zoomIn = {
+        zoom = when (zoom) {
+            Zoom.DEFAULT -> Zoom.ZOOM_1_5
+            Zoom.ZOOM_1_5 -> Zoom.ZOOM_2
+            Zoom.ZOOM_2 -> Zoom.ZOOM_5
+            Zoom.ZOOM_5 -> Zoom.DEFAULT
+        }
+    }
     val zoomGestureModifier = Modifier.pointerInput(Unit) {
-        detectTapGestures(
-            onDoubleTap = {
-                zoom = when (zoom) {
-                    Zoom.DEFAULT -> Zoom.ZOOM_1_5
-                    Zoom.ZOOM_1_5 -> Zoom.ZOOM_2
-                    Zoom.ZOOM_2 -> Zoom.ZOOM_5
-                    Zoom.ZOOM_5 -> Zoom.DEFAULT
-                }
-            }
-        )
+        detectTapGestures(onDoubleTap = { zoomIn() })
     }
     val currentHeight: Float by animateFloatAsState(
         targetValue = height * zoom.time,
@@ -205,8 +206,9 @@ internal fun ProgramGuide(
                 if (programme != null) {
                     ProgrammeCell(
                         programme = programme,
-                        inReminder = programme.id in programmeReminderIds,
-                        onPressed = { onProgrammePressed(programme) }
+                        inReminder = programme.start in reminderStarts,
+                        onPressed = { onProgrammePressed(programme) },
+                        onZoom = zoomIn
                     )
                 } else {
                     // Placeholder
@@ -312,29 +314,47 @@ private fun ProgrammeCell(
     programme: Programme,
     inReminder: Boolean,
     modifier: Modifier = Modifier,
-    onPressed: () -> Unit
+    onPressed: () -> Unit,
+    onZoom: () -> Unit
 ) {
     val currentOnPressed by rememberUpdatedState(onPressed)
     val spacing = LocalSpacing.current
     val formatLocale = LocalConfiguration.current.locales[0]
 
-    val content = @Composable {
+    val start = Instant.fromEpochMilliseconds(programme.start)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toEOrSh()
+        .formatEOrSh(use12HourFormat = false, locale = formatLocale)
+    val end = Instant.fromEpochMilliseconds(programme.end)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .toEOrSh()
+        .formatEOrSh(use12HourFormat = false, locale = formatLocale)
+    // The same for screen readers in a cell of any height.
+    val spoken = listOf("$start - $end", programme.title, programme.description)
+        .filter(String::isNotBlank)
+        .joinToString()
+    val reminderState = stringResource(string.ui_state_programme_reminder)
+    val detailsLabel = stringResource(string.ui_action_programme_details)
+    val content = @Composable { isShort: Boolean ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(4.dp),
             verticalArrangement = Arrangement.spacedBy(spacing.small),
         ) {
-            val start = Instant.fromEpochMilliseconds(programme.start)
-                .toLocalDateTime(TimeZone.currentSystemDefault())
-                .toEOrSh()
-            val end = Instant.fromEpochMilliseconds(programme.end)
-                .toLocalDateTime(TimeZone.currentSystemDefault())
-                .toEOrSh()
+            if (isShort) {
+                // One line is all that fits.
+                Text(
+                    text = "$start  ${programme.title}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamilies.LexendExa
+                )
+                return@Column
+            }
             Text(
-                text = "${start.formatEOrSh(use12HourFormat = false, locale = formatLocale)} - ${
-                    end.formatEOrSh(use12HourFormat = false, locale = formatLocale)
-                }",
+                text = "$start - $end",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
@@ -356,8 +376,8 @@ private fun ProgrammeCell(
             )
         }
     }
-    val hapticFeedback = LocalHapticFeedback.current
-    var isPressed by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.95f else 1f,
         label = "programme-cell-scale",
@@ -382,35 +402,31 @@ private fun ProgrammeCell(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         shape = AbsoluteRoundedCornerShape(4.dp),
         modifier = Modifier
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    try {
-                        withTimeout(viewConfiguration.longPressTimeoutMillis) {
-                            waitForUpOrCancellation()
-                        }
-                    } catch (_: PointerEventTimeoutCancellationException) {
-                        down.consume()
-                        currentOnPressed()
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                        isPressed = true
-                        do {
-                            val event = awaitPointerEvent()
-                            event.changes.fastForEach { it.consume() }
-                        } while (event.changes.fastAny { it.pressed })
-                        isPressed = false
-                    } finally {
-                        isPressed = false
-                    }
-                }
-            }
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .then(modifier),
-        content = content
-    )
+            // A tap is what people try first, and what screen readers can do.
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClickLabel = detailsLabel,
+                role = Role.Button,
+                onLongClick = currentOnPressed,
+                onDoubleClick = onZoom,
+                onClick = currentOnPressed
+            )
+            .semantics {
+                contentDescription = spoken
+                // The color says it to those who see it.
+                if (inReminder) stateDescription = reminderState
+            }
+            .then(modifier)
+    ) {
+        BoxWithConstraints(Modifier.clearAndSetSemantics { }) {
+            content(maxHeight < SHORT_CELL * LocalDensity.current.fontScale)
+        }
+    }
 }
 
 @Composable
@@ -509,4 +525,13 @@ private fun produceCurrentMillisecondState(
             value = Clock.System.now().toEpochMilliseconds()
         }
     }
+}
+
+private val SHORT_CELL = 60.dp
+private val HOUR_HEIGHT = 160.dp
+
+/** Tall enough for the name of a programme of a quarter of an hour. */
+@Composable
+private fun rememberHourHeight(): Float = with(LocalDensity.current) {
+    HOUR_HEIGHT.toPx() * fontScale.coerceIn(1f, 2f)
 }

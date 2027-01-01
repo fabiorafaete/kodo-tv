@@ -1,6 +1,7 @@
 package com.m3u.data.repository.programme
 
 import androidx.paging.PagingData
+import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Programme
 import com.m3u.data.database.model.ProgrammeRange
 import kotlinx.coroutines.flow.Flow
@@ -36,4 +37,10 @@ interface ProgrammeRepository {
 
     /** What is on each channel of the playlist now, by relation id, following the clock. */
     fun observeProgrammesCurrently(playlistUrl: String): Flow<Map<String, Programme>>
+
+    /**
+     * What is on these few channels now, by channel id, following the clock. The saved guide answers
+     * first, and then the server, when it can tell about one channel at a time.
+     */
+    fun observeProgrammesCurrently(channels: List<Channel>): Flow<Map<Int, Programme>>
 }

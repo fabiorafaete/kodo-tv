@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import com.m3u.business.foryou.Subject
 import com.m3u.data.database.model.Playlist
 import com.m3u.smartphone.ui.business.favourite.FavoriteRoute
 import com.m3u.smartphone.ui.business.foryou.ForyouRoute
@@ -19,9 +20,10 @@ import com.m3u.smartphone.ui.material.ktx.blurEdge
 fun NavGraphBuilder.rootGraph(
     contentPadding: PaddingValues,
     navigateToPlaylist: (Playlist) -> Unit,
+    navigateToCategory: (Playlist, category: String?) -> Unit,
+    navigateToSubject: (Subject) -> Unit,
     navigateToChannel: () -> Unit,
     navigateToSettingPlaylistManagement: () -> Unit,
-    navigateToPlaylistConfiguration: (Playlist) -> Unit,
     showBottomEdgeBlur: Boolean,
     onNestedDetailVisibilityChanged: (Boolean) -> Unit,
 ) {
@@ -32,9 +34,10 @@ fun NavGraphBuilder.rootGraph(
     ) {
         ForyouRoute(
             navigateToPlaylist = navigateToPlaylist,
+            navigateToCategory = navigateToCategory,
+            navigateToSubject = navigateToSubject,
             navigateToChannel = navigateToChannel,
             navigateToSettingPlaylistManagement = navigateToSettingPlaylistManagement,
-            navigateToPlaylistConfiguration = navigateToPlaylistConfiguration,
             contentPadding = contentPadding,
             modifier = Modifier
                 .fillMaxSize()

@@ -13,4 +13,11 @@
     <string name="feat_playlist_error_channel_not_found">O canal não existe</string>
     <string name="feat_playlist_success_save_cover">Salvo em (%s)</string>
     <string name="feat_playlist_scroll_up">Ir para o topo</string>
+    <string name="feat_playlist_categories">Categorias</string>
+    <string name="feat_playlist_category_current">Categoria: %1$s</string>
+    <string name="feat_playlist_categories_organize">Organizar</string>
+    <string name="feat_playlist_categories_done">Concluir</string>
+    <string name="feat_playlist_category_pin">Fixar %1$s</string>
+    <string name="feat_playlist_category_unpin">Desafixar %1$s</string>
+    <string name="feat_playlist_category_hide">Ocultar %1$s</string>
 </resources>

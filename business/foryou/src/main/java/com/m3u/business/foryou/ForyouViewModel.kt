@@ -10,35 +10,45 @@ import com.m3u.core.foundation.wrapper.mapResource
 import com.m3u.core.foundation.wrapper.resource
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
+import com.m3u.data.database.model.Programme
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
+import com.m3u.data.repository.playlist.PlaylistServer
 import com.m3u.data.repository.programme.ProgrammeRepository
+import com.m3u.data.repository.series.SeriesRepository
 import com.m3u.data.service.PlayerManager
 import com.m3u.data.service.WatchProgress
 import com.m3u.data.worker.SubscriptionWorker
 import com.m3u.data.worker.playlistWorkTag
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
 
 @HiltViewModel
-class ForyouViewModel @Inject constructor(
+class ForyouViewModel @Inject internal constructor(
     private val playlistRepository: PlaylistRepository,
     channelRepository: ChannelRepository,
     programmeRepository: ProgrammeRepository,
+    homeReader: HomeReader,
+    private val seriesRepository: SeriesRepository,
+    private val serverChooser: ServerChooser,
     private val playerManager: PlayerManager,
     workManager: WorkManager,
 ) : ViewModel() {
@@ -77,30 +87,21 @@ class ForyouViewModel @Inject constructor(
                 started = SharingStarted.WhileSubscribed(5_000L)
             )
 
-    val refreshingEpgUrls: Flow<List<String>> = programmeRepository.refreshingEpgUrls
-
     val specs = combine(
         channelRepository.observeAllUnseenFavorites(UNSEEN_AFTER),
         channelRepository.observeContinueWatchingVodAndSeries(),
         channelRepository.observePlayedRecently(),
     ) { channels, continueItems, playedRecently ->
         val cwSpecs = continueItems
-            .mapNotNull { ch ->
-                playerManager.getContinueProgress(ch)?.let { progress ->
-                    Recommend.CwSpec(ch, progress, playerManager.getCurrentEpisode(ch)?.title)
-                }
-            }
-            .take(MAX_CONTINUE_WATCHING)
+            .mapNotNull { channel -> continueWith(channel) }
+            .take(ROW_SIZE)
         val fallbackCw = if (cwSpecs.isEmpty()) {
-            playedRecently?.let {
-                playerManager.getContinueProgress(it)?.let { progress ->
-                    listOf(Recommend.CwSpec(it, progress, playerManager.getCurrentEpisode(it)?.title))
-                }
-            }.orEmpty()
+            listOfNotNull(playedRecently?.let { channel -> continueWith(channel) })
         } else {
             emptyList()
         }
-        cwSpecs + fallbackCw + channels.map { channel -> Recommend.UnseenSpec(channel) }.take(8)
+        (cwSpecs + fallbackCw + channels.map { channel -> Recommend.UnseenSpec(channel) })
+            .take(ROW_SIZE)
     }
         .flowOn(Dispatchers.IO)
         .stateIn(
@@ -109,11 +110,87 @@ class ForyouViewModel @Inject constructor(
             initialValue = emptyList()
         )
 
-    fun onUnsubscribePlaylist(url: String) {
-        viewModelScope.launch {
-            playlistRepository.unsubscribe(url)
-        }
+    private suspend fun continueWith(channel: Channel): Recommend.CwSpec? {
+        val progress = playerManager.getContinueProgress(channel) ?: return null
+        return Recommend.CwSpec(
+            channel = channel,
+            progress = progress,
+            episode = playerManager.getCurrentEpisode(channel)?.title,
+            isNew = seriesRepository.hasNewEpisode(channel),
+        )
     }
+
+    val servers: StateFlow<Servers> = serverChooser.observe()
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = Servers()
+        )
+
+    fun choose(server: PlaylistServer) {
+        viewModelScope.launch { serverChooser.choose(server) }
+    }
+
+    /** Null while it is being read for the first time. */
+    val home: StateFlow<Home?> = combine(
+        combine(serverChooser.observe(), seriesRepository.releases, ::Pair),
+        // Again when the channels of a playlist arrive.
+        playlistRepository.observeAllCounts(),
+        channelRepository.observeAllFavorite(),
+        channelRepository.observeRecentlyPlayed(PLAYED_LATELY),
+        specs,
+    ) { (servers, releases), counts, favourites, played, specs ->
+        HomeSources(
+            server = servers.current,
+            releases = releases,
+            counts = counts.mapKeys { (playlist, _) -> playlist.url },
+            favourites = favourites,
+            played = played,
+            continuing = specs.filterIsInstance<Recommend.CwSpec>().mapTo(mutableSetOf()) { it.channel.id },
+        )
+    }
+        .distinctUntilChanged()
+        .let { sources ->
+            var shown: String? = null
+            sources.mapLatest { (server, releases, _, favourites, played, continuing) ->
+                // Whoever chose another server is waiting for it.
+                if (server != null && server.key == shown) delay(SETTLED)
+                homeReader.readHome(server?.playlists.orEmpty(), favourites, played, continuing, releases)
+                    .also { shown = server?.key }
+            }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = null,
+        )
+
+    private data class HomeSources(
+        val server: PlaylistServer?,
+        val releases: Map<String, List<String>>,
+        val counts: Map<String, Int>,
+        val favourites: List<Channel>,
+        val played: List<Channel>,
+        val continuing: Set<Int>,
+    )
+
+    /** What is on now, by channel id, only for the channels on the first screen. */
+    val programmes: StateFlow<Map<Int, Programme>> = home
+        .map { home ->
+            home?.rows.orEmpty()
+                .filter { it.kind == HomeRow.Kind.LIVE || it.kind == HomeRow.Kind.MIXED }
+                .flatMap(HomeRow::channels)
+        }
+        .distinctUntilChangedBy { channels -> channels.map(Channel::id) }
+        .flatMapLatest(programmeRepository::observeProgrammesCurrently)
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyMap(),
+        )
 
     val series = MutableStateFlow<Channel?>(null)
     val seriesReplay = MutableStateFlow(0)
@@ -145,7 +222,10 @@ class ForyouViewModel @Inject constructor(
         playlistRepository.get(playlistUrl)
 
     private companion object {
-        const val MAX_CONTINUE_WATCHING = 12
+        const val PLAYED_LATELY = 60
+
+        /** A playlist being imported changes many times a second. */
+        val SETTLED = 500.milliseconds
 
         /** Favorites not opened for this long are suggested again. */
         val UNSEEN_AFTER = 3.days

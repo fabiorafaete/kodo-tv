@@ -24,4 +24,6 @@
     <string name="data_tv_channel">Playing on the TV</string>
     <string name="data_tv_notification_title">Connected to %1$s</string>
     <string name="data_tv_notification_text">The phone is sending the video. Keep it on the Wi-Fi.</string>
+    <string name="data_reminder_starts_at">Starts at %1$s, on %2$s</string>
+    <string name="data_reminder_started_at">Started at %1$s, on %2$s</string>
 </resources>

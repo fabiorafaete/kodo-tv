@@ -23,7 +23,9 @@ import com.m3u.data.api.TvApiDelegate
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.Playlist
 import com.m3u.data.database.model.isSeries
+import com.m3u.data.database.model.isVod
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
+import com.m3u.data.reminder.ReminderRepository
 import com.m3u.data.repository.channel.ChannelRepository
 import com.m3u.data.repository.extension.ExtensionContributionRepository
 import com.m3u.data.repository.playlist.PlaylistRepository
@@ -69,6 +71,7 @@ class AppViewModel @Inject constructor(
     private val tvRepository: TvRepository,
     private val tvApi: TvApiDelegate,
     private val playerManager: PlayerManager,
+    private val reminderRepository: ReminderRepository,
 ) : ViewModel() {
     var searchQuery = mutableStateOf("")
 
@@ -94,9 +97,10 @@ class AppViewModel @Inject constructor(
     private val localSearchResults: Flow<PagingData<ChannelWithProgramme>> = combine(
         searchQueries,
         searchPlaylistUrl,
-        ::Pair,
+        channelRepository.leftOutOfSearch,
+        ::Triple,
     )
-        .flatMapLatest { (query, playlistUrl) ->
+        .flatMapLatest { (query, playlistUrl, leftOut) ->
             if (query.isBlank()) {
                 flowOf(PagingData.empty())
             } else {
@@ -106,7 +110,7 @@ class AppViewModel @Inject constructor(
                         enablePlaceholders = false,
                         prefetchDistance = 5
                     ),
-                    pagingSourceFactory = { channelRepository.search(query, playlistUrl) }
+                    pagingSourceFactory = { channelRepository.search(query, leftOut, playlistUrl) }
                 )
                     .flow
                     .map { data ->
@@ -149,9 +153,11 @@ class AppViewModel @Inject constructor(
         localSearchResults,
         extensionSearchResults,
         searchPlaylistUrl,
-    ) { query, local, extensionResults, playlistUrl ->
+        channelRepository.contentRule,
+    ) { query, local, extensionResults, playlistUrl, rule ->
         val promotedChannels = extensionResults.itemsFor(query)
             .filter { item -> playlistUrl == null || item.channel.playlistUrl == playlistUrl }
+            .filter { item -> rule.allowsInSearch(item.channel.playlistUrl, item.channel.category) }
         val promotedIds = promotedChannels.mapTo(mutableSetOf()) { item -> item.channel.id }
         promotedChannels.asReversed().fold(
             local.filter { item -> item.channel.id !in promotedIds }
@@ -186,6 +192,9 @@ class AppViewModel @Inject constructor(
     suspend fun isSeries(channel: Channel): Boolean =
         playlistRepository.get(channel.playlistUrl)?.isSeries == true
 
+    suspend fun isFilm(channel: Channel): Boolean =
+        playlistRepository.get(channel.playlistUrl)?.isVod == true
+
     private fun refreshProgrammes() {
         viewModelScope.launch {
             val playlists = playlistRepository.getAllAutoRefresh()
@@ -208,6 +217,7 @@ class AppViewModel @Inject constructor(
 
     init {
         refreshProgrammes()
+        viewModelScope.launch { reminderRepository.restore() }
         tvRepository.connected
             .onEach {
                 timber.d("connected tv changed: $it")

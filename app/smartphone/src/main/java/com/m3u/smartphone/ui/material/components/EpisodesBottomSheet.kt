@@ -57,7 +57,11 @@ import androidx.compose.material3.IconButton
 import com.m3u.core.foundation.components.CircularProgressIndicator
 import com.m3u.data.parser.xtream.firstSeason
 import com.m3u.data.parser.xtream.seasons
+import com.m3u.data.repository.title.TitleDetails
 import com.m3u.data.service.WatchProgress
+import com.m3u.smartphone.ui.common.title.FavouriteButton
+import com.m3u.smartphone.ui.common.title.TitleHeader
+import com.m3u.smartphone.ui.common.title.TitlePlot
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import com.m3u.core.foundation.components.AbsoluteSmoothCornerShape
 import com.m3u.i18n.R.string
@@ -71,7 +75,10 @@ fun EpisodesBottomSheet(
     onRefresh: () -> Unit,
     onEpisodeClick: (XtreamEpisodeInfo) -> Unit,
     onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    details: TitleDetails? = null,
+    isFavourite: Boolean = false,
+    onFavourite: () -> Unit = {},
 ) {
     val spacing = LocalSpacing.current
     val sheetState = rememberModalBottomSheetState()
@@ -103,7 +110,7 @@ fun EpisodesBottomSheet(
     val shown = remember(available, season) {
         if (season == null) available else available.filter { it.season == season }
     }
-    val listState = rememberSaveable(series?.url, season, saver = LazyListState.Saver) { LazyListState() }
+    val listState = rememberSaveable(series?.url, saver = LazyListState.Saver) { LazyListState() }
 
     LaunchedEffect(episodes is Resource.Success) {
         if (loading) sheetState.partialExpand()
@@ -116,12 +123,12 @@ fun EpisodesBottomSheet(
         blurBody = true,
         header = {
             series?.let {
-                Text(
-                    text = it.title,
-                    style = MaterialTheme.typography.titleLarge
+                TitleHeader(
+                    title = it,
+                    details = details,
+                    modifier = Modifier.weight(1f)
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.minimumInteractiveComponentSize()
@@ -158,14 +165,6 @@ fun EpisodesBottomSheet(
 
                 else -> {}
             }
-            if (season != null) {
-                SeasonMenu(
-                    seasons = seasons,
-                    selected = season,
-                    onSelect = { chosenSeason = it },
-                    modifier = Modifier.padding(start = spacing.medium, top = spacing.small)
-                )
-            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -181,6 +180,34 @@ fun EpisodesBottomSheet(
                     }
                 }
                 item { Spacer(modifier = Modifier.height(spacing.small)) }
+                if (series != null) {
+                    item(key = "favourite") {
+                        FavouriteButton(
+                            isFavourite = isFavourite,
+                            onClick = onFavourite,
+                            modifier = Modifier.padding(horizontal = spacing.medium)
+                        )
+                    }
+                }
+                if (series != null && details != null) {
+                    item(key = "plot") {
+                        TitlePlot(
+                            title = series,
+                            details = details,
+                            modifier = Modifier.padding(horizontal = spacing.medium)
+                        )
+                    }
+                }
+                if (season != null) {
+                    item(key = "seasons") {
+                        SeasonMenu(
+                            seasons = seasons,
+                            selected = season,
+                            onSelect = { chosenSeason = it },
+                            modifier = Modifier.padding(start = spacing.medium)
+                        )
+                    }
+                }
                 when (episodes) {
                     is Resource.Success -> {
                         items(shown) { episode ->

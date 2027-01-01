@@ -34,12 +34,17 @@ import com.m3u.core.foundation.util.basic.title
 import com.m3u.core.foundation.wrapper.Sort
 import com.m3u.data.database.model.Channel
 import com.m3u.data.database.model.isSeries
+import com.m3u.data.database.model.isVod
 import com.m3u.data.service.MediaCommand
 import com.m3u.i18n.R
 import com.m3u.smartphone.ui.business.favourite.components.FavoriteGallery
 import com.m3u.smartphone.ui.common.helper.Action
 import com.m3u.smartphone.ui.common.helper.LocalHelper
+import com.m3u.smartphone.ui.common.title.FilmSheet
+import com.m3u.smartphone.ui.common.title.TitleViewModel
+import com.m3u.smartphone.ui.common.title.detailsOf
 import com.m3u.smartphone.ui.common.helper.Metadata
+import com.m3u.smartphone.ui.common.title.isFavourite
 import com.m3u.smartphone.ui.material.components.EpisodesBottomSheet
 import com.m3u.smartphone.ui.material.components.MediaSheet
 import com.m3u.smartphone.ui.material.components.MediaSheetValue
@@ -54,7 +59,8 @@ fun FavoriteRoute(
     navigateToChannel: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
-    viewModel: FavoriteViewModel = hiltViewModel()
+    viewModel: FavoriteViewModel = hiltViewModel(),
+    titles: TitleViewModel = hiltViewModel(),
 ) {
     val title = stringResource(R.string.ui_title_favourite)
     val sortContentDescription = stringResource(R.string.ui_sort)
@@ -112,6 +118,8 @@ fun FavoriteRoute(
                         viewModel.series.value = channel
                     }
 
+                    playlist?.isVod == true -> titles.open(channel)
+
                     else -> {
                         helper.play(MediaCommand.Common(channel.id))
                         navigateToChannel()
@@ -155,7 +163,19 @@ fun FavoriteRoute(
         },
         readProgress = viewModel::getEpisodeProgress,
         onRefresh = { series?.let { viewModel.seriesReplay.value += 1 } },
-        onDismissRequest = { viewModel.series.value = null }
+        onDismissRequest = { viewModel.series.value = null },
+        details = titles.detailsOf(series),
+        isFavourite = titles.isFavourite(series),
+        onFavourite = { series?.let(titles::favourite) },
+    )
+    FilmSheet(
+        viewModel = titles,
+        onPlay = { film, fromTheStart ->
+            coroutineScope.launch {
+                helper.play(MediaCommand.Common(film.id), fromTheStart)
+                navigateToChannel()
+            }
+        }
     )
     SortBottomSheet(
         visible = isSortSheetVisible,

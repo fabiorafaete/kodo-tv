@@ -106,7 +106,7 @@ internal fun PlayerPanel(
     programmeRange: ProgrammeRange,
     useVertical: Boolean,
     modifier: Modifier = Modifier,
-    programmeReminderIds: List<Int>,
+    reminderStarts: Set<Long>,
     onRemindProgramme: (Programme) -> Unit,
     onCancelRemindProgramme: (Programme) -> Unit,
     onRequestClosed: () -> Unit,
@@ -153,7 +153,7 @@ internal fun PlayerPanel(
             channels = channels,
             programmes = programmes,
             programmeRange = programmeRange,
-            programmeReminderIds = programmeReminderIds,
+            reminderStarts = reminderStarts,
             onRequestClosed = onRequestClosed,
             onProgrammePressed = {
                 programme = it
@@ -243,7 +243,7 @@ internal fun PlayerPanel(
                                 val isReminderShowing = Clock.System.now()
                                     .toEpochMilliseconds() < currentProgramme.start
                                 if (isReminderShowing) {
-                                    val inReminder = currentProgramme.id in programmeReminderIds
+                                    val inReminder = currentProgramme.start in reminderStarts
                                     IconButton(
                                         onClick = {
                                             if (inReminder) onCancelRemindProgramme(currentProgramme)
@@ -307,7 +307,7 @@ fun PlayerPanelImpl(
     channels: LazyPagingItems<ChannelWithProgramme>,
     programmes: LazyPagingItems<Programme>,
     programmeRange: ProgrammeRange,
-    programmeReminderIds: List<Int>,
+    reminderStarts: Set<Long>,
     modifier: Modifier = Modifier,
     onProgrammePressed: (Programme) -> Unit,
     onRequestClosed: () -> Unit,
@@ -375,7 +375,7 @@ fun PlayerPanelImpl(
                 isPanelExpanded = isPanelExpanded,
                 programmes = programmes,
                 range = programmeRange,
-                programmeReminderIds = programmeReminderIds,
+                reminderStarts = reminderStarts,
                 onProgrammePressed = onProgrammePressed,
                 modifier = Modifier
                     .fillMaxWidth()

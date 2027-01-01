@@ -14,11 +14,13 @@ import android.os.Build
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 @HiltWorker
 class SubscriptionWorker @AssistedInject constructor(
@@ -63,6 +66,8 @@ class SubscriptionWorker @AssistedInject constructor(
     private val url = inputData.getString(INPUT_STRING_URL)
     private val epgPlaylistUrl = inputData.getString(INPUT_STRING_EPG_PLAYLIST_URL)
     private val epgIgnoreCache = inputData.getBoolean(INPUT_BOOLEAN_EPG_IGNORE_CACHE, false)
+    /** Nobody asked for it, so nobody needs to hear that it failed. */
+    private val quiet = inputData.getBoolean(INPUT_BOOLEAN_QUIET, false)
     private val requireExistingPlaylist =
         inputData.getBoolean(INPUT_BOOLEAN_REQUIRE_EXISTING_PLAYLIST, false)
     private val notificationId: Int by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -179,11 +184,15 @@ class SubscriptionWorker @AssistedInject constructor(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (e: Exception) {
-                    createN10nBuilder()
-                        .setContentText(context.getString(string.ui_error_unknown))
-                        .setActions(retryAction)
-                        .setColor(Color.RED)
-                        .buildThenNotify()
+                    if (quiet) {
+                        notificationManager.cancel(notificationId)
+                    } else {
+                        createN10nBuilder()
+                            .setContentText(context.getString(string.ui_error_unknown))
+                            .setActions(retryAction)
+                            .setColor(Color.RED)
+                            .buildThenNotify()
+                    }
                     Result.failure()
                 }
             }
@@ -237,6 +246,7 @@ class SubscriptionWorker @AssistedInject constructor(
                             notificationManager.notify(notificationId, notification)
                         }
                         fetchNewGuides(before)
+                        SeriesWorker.now(workManager)
                         createN10nBuilder()
                             .setContentText(findCompleteContentText(total))
                             .buildThenNotify()
@@ -355,6 +365,7 @@ class SubscriptionWorker @AssistedInject constructor(
         private const val INPUT_STRING_URL = "url"
         private const val INPUT_STRING_EPG_PLAYLIST_URL = "epg"
         private const val INPUT_BOOLEAN_EPG_IGNORE_CACHE = "ignore_cache"
+        private const val INPUT_BOOLEAN_QUIET = "quiet"
         private const val INPUT_BOOLEAN_REQUIRE_EXISTING_PLAYLIST =
             "require-existing-playlist"
         private const val INPUT_STRING_BASIC_URL = "basic_url"
@@ -426,7 +437,9 @@ class SubscriptionWorker @AssistedInject constructor(
         fun epg(
             workManager: WorkManager,
             playlistUrl: String,
-            ignoreCache: Boolean
+            ignoreCache: Boolean,
+            /** Waits for a network that costs nothing. */
+            onlyUnmetered: Boolean = false,
         ): UUID {
             val workTag = playlistRefreshWorkTag(DataSource.EPG, playlistUrl)
             val request = OneTimeWorkRequestBuilder<SubscriptionWorker>()
@@ -434,6 +447,7 @@ class SubscriptionWorker @AssistedInject constructor(
                     workDataOf(
                         INPUT_STRING_EPG_PLAYLIST_URL to playlistUrl,
                         INPUT_BOOLEAN_EPG_IGNORE_CACHE to ignoreCache,
+                        INPUT_BOOLEAN_QUIET to onlyUnmetered,
                         INPUT_STRING_DATA_SOURCE_VALUE to DataSource.EPG.value,
                     )
                 )
@@ -444,7 +458,9 @@ class SubscriptionWorker @AssistedInject constructor(
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .setConstraints(
                     Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .setRequiredNetworkType(
+                            if (onlyUnmetered) NetworkType.UNMETERED else NetworkType.CONNECTED
+                        )
                         .build()
                 )
                 .build()
@@ -454,6 +470,35 @@ class SubscriptionWorker @AssistedInject constructor(
                 request,
             )
             return request.id
+        }
+
+        /** Downloads the guide once a day, on a network that costs nothing. */
+        fun epgDaily(workManager: WorkManager, playlistUrl: String) {
+            val workTag = playlistRefreshWorkTag(DataSource.EPG, playlistUrl)
+            val request = PeriodicWorkRequestBuilder<SubscriptionWorker>(1, TimeUnit.DAYS)
+                .setInputData(
+                    workDataOf(
+                        INPUT_STRING_EPG_PLAYLIST_URL to playlistUrl,
+                        INPUT_BOOLEAN_EPG_IGNORE_CACHE to true,
+                        INPUT_BOOLEAN_QUIET to true,
+                        INPUT_STRING_DATA_SOURCE_VALUE to DataSource.EPG.value,
+                    )
+                )
+                // Removing the playlist cancels what has this tag.
+                .addTag(playlistWorkTag(playlistUrl))
+                .setInitialDelay(1, TimeUnit.DAYS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.UNMETERED)
+                        .setRequiresBatteryNotLow(true)
+                        .build()
+                )
+                .build()
+            workManager.enqueueUniquePeriodicWork(
+                "$workTag-daily",
+                ExistingPeriodicWorkPolicy.KEEP,
+                request,
+            )
         }
 
         fun xtream(

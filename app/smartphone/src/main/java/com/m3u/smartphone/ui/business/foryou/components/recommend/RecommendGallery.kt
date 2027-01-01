@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.m3u.business.foryou.Recommend
@@ -68,7 +69,8 @@ internal fun RecommendGallery(
         HorizontalPager(
             state = state,
             contentPadding = PaddingValues(horizontal = spacing.medium),
-            modifier = Modifier.height(128.dp)
+            // Grows with the letters, or the title would be cut.
+            modifier = Modifier.height(128.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         ) { page ->
             val spec = specs[page]
             val pageOffset = state.pageOffset(page)
@@ -78,11 +80,14 @@ internal fun RecommendGallery(
                 onClick = { onClick(spec) }
             )
         }
-        HorizontalPagerIndicator(
-            pagerState = state,
-            modifier = Modifier
-                .align(Alignment.End)
-                .padding(horizontal = spacing.medium),
-        )
+        // A lone dot says nothing.
+        if (specs.size > 1) {
+            HorizontalPagerIndicator(
+                pagerState = state,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(horizontal = spacing.medium),
+            )
+        }
     }
 }
