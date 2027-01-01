@@ -18,6 +18,7 @@ import com.m3u.data.api.NO_ANSWER
 import com.m3u.data.api.OkhttpClient
 import com.m3u.data.database.M3UDatabase
 import com.m3u.data.database.dao.ChannelDao
+import com.m3u.data.database.dao.ChannelSeen
 import com.m3u.data.database.dao.PlaylistDao
 import com.m3u.data.database.dao.ProgrammeDao
 import com.m3u.data.database.dao.ProviderDao
@@ -86,6 +87,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -107,6 +109,7 @@ private const val BUFFER_XTREAM_CAPACITY = 2000
 
 // Each batch is a transaction that writes a page for every category it touches, so a few large ones are faster.
 private const val BUFFER_XTREAM_INSERT_CAPACITY = 10_000
+private const val SEEN_BATCH = 500
 // Large providers list every episode: more than 360,000 items and 100 MB have been seen.
 private const val MAX_STAGED_CHANNELS = 1_000_000
 private const val MAX_STAGED_CHANNEL_BYTES = 768L * 1024L * 1024L
@@ -307,6 +310,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                         // The previous row may have been saved as EPG or another source.
                         source = DataSource.M3U,
                     ) ?: Playlist(title, internalUrl, source = DataSource.M3U)
+                    val seen = channelDao.getSeen(internalUrl)
                     deleteChannelsForImport(internalUrl, playlistStrategy)
                     playlistDao.insertOrReplace(playlist)
                     staging.forEachBatch(BUFFER_M3U_CAPACITY) { staged ->
@@ -329,6 +333,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             channelDao.insertOrReplaceAll(*channelsToInsert.toTypedArray())
                         }
                     }
+                    restoreSeen(internalUrl, seen)
                     channelDao.deleteOrphanedMetadata(internalUrl)
                 }
             }
@@ -627,6 +632,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 }
                 return@withPlaylists
             }
+            val received = HashSet<String>()
             val stagedChannels = xtreamParser.parse(input).map { current ->
                 when (current) {
                     is XtreamLive -> StagedChannel(
@@ -677,9 +683,16 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             val staging = stageChannels(
                 progressBatchSize = BUFFER_XTREAM_CAPACITY,
                 callback = callback,
-                channels = stagedChannels,
+                channels = stagedChannels.onEach { received += it.channel.playlistUrl },
             )
             try {
+                val emptied = playlistsLeftEmpty(
+                    existing = requiredPlaylistUrls.associateWith { channelDao.countByPlaylistUrl(it) },
+                    received = received,
+                )
+                if (emptied.isNotEmpty()) {
+                    throw IOException("The provider sent nothing for ${emptied.size} playlists")
+                }
                 val playlistStrategy = settings[PreferencesKeys.PLAYLIST_STRATEGY]
                 database.withTransaction {
                     val favOrHiddenRelationIdsByPlaylistUrl: Map<String, Set<String>> =
@@ -695,6 +708,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                     val requiredPlaylists = requiredPlaylistUrls.map { playlistUrl ->
                         currentXtreamPlaylist(title, playlistUrl)
                     }
+                    val seen = requiredPlaylistUrls.associateWith { url -> channelDao.getSeen(url) }
                     requiredPlaylists.forEach { playlist ->
                         deleteChannelsForImport(playlist.url, playlistStrategy)
                         playlistDao.insertOrReplace(playlist)
@@ -731,6 +745,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                         }
                     }
                     requiredPlaylists.forEach { playlist ->
+                        restoreSeen(playlist.url, seen.getValue(playlist.url))
                         channelDao.deleteOrphanedMetadata(playlist.url)
                     }
                 }
@@ -807,6 +822,16 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             PlaylistStrategy.ALL -> channelDao.deleteByPlaylistUrl(playlistUrl)
             PlaylistStrategy.KEEP ->
                 channelDao.deleteByPlaylistUrlIgnoreFavOrHidden(playlistUrl)
+        }
+    }
+
+    /** Without this, updating a playlist empties "continue watching". */
+    private suspend fun restoreSeen(playlistUrl: String, seen: List<ChannelSeen>) {
+        val times = seen.associate { it.url to it.seen }
+        times.keys.chunked(SEEN_BATCH).forEach { urls ->
+            channelDao.getChannelUrls(playlistUrl, urls).forEach { (id, url) ->
+                channelDao.updateSeen(id, times.getValue(url))
+            }
         }
     }
 
@@ -1835,3 +1860,7 @@ private fun normalizePlaylistTitle(title: String): String? =
     title
         .normalizePlaylistInputForSubmission(PlaylistInputKind.TITLE)
         .takeIf(String::isNotEmpty)
+
+/** The parser reads a refused request as an empty list, which must not erase what is already there. */
+internal fun playlistsLeftEmpty(existing: Map<String, Int>, received: Set<String>): Set<String> =
+    existing.filter { (url, count) -> count > 0 && url !in received }.keys

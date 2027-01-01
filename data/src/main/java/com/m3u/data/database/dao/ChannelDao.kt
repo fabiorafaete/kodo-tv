@@ -275,6 +275,12 @@ interface ChannelDao {
     @Query("SELECT id, url FROM streams WHERE playlist_url = :playlistUrl")
     suspend fun getChannelUrls(playlistUrl: String): List<ChannelUrl>
 
+    @Query("SELECT url, seen FROM streams WHERE playlist_url = :playlistUrl AND seen > 0")
+    suspend fun getSeen(playlistUrl: String): List<ChannelSeen>
+
+    @Query("SELECT id, url FROM streams WHERE playlist_url = :playlistUrl AND url IN (:urls)")
+    suspend fun getChannelUrls(playlistUrl: String, urls: List<String>): List<ChannelUrl>
+
     @Query("SELECT COUNT(*) FROM streams WHERE playlist_url = :playlistUrl")
     suspend fun countByPlaylistUrl(playlistUrl: String): Int
 
@@ -635,6 +641,11 @@ data class PlaylistCategory(
     val playlistUrl: String,
     @ColumnInfo(name = "group")
     val category: String,
+)
+
+data class ChannelSeen(
+    val url: String,
+    val seen: Long,
 )
 
 data class ChannelUrl(
