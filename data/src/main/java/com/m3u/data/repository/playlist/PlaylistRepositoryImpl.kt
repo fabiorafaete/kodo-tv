@@ -385,6 +385,35 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         if (type == null || type == DataSource.Xtream.TYPE_SERIES) SeriesWorker.now(workManager)
     }
 
+    override suspend fun refreshTitles(): Boolean {
+        // Whoever chose to replace everything would lose the favourites without having asked.
+        if (settings[PreferencesKeys.PLAYLIST_STRATEGY] != PlaylistStrategy.KEEP) return true
+        var isComplete = true
+        playlistDao.getAll().filter { it.source == DataSource.Xtream }.forEach { playlist ->
+            val input = XtreamInput.decodeFromPlaylistUrlOrNull(playlist.url) ?: return@forEach
+            if (input.type != DataSource.Xtream.TYPE_VOD && input.type != DataSource.Xtream.TYPE_SERIES) {
+                return@forEach
+            }
+            try {
+                PlaylistDataMaintenanceCoordinator.withExclusive {
+                    // It may have been removed or renamed while the others were updated.
+                    playlistDao.get(playlist.url)?.let { current ->
+                        importXtream(
+                            current.title, input.basicUrl, input.username, input.password, input.type
+                        ) {}
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Without its message, which may have the address of the server.
+                timber.w("Titles unavailable (%s)", e.javaClass.simpleName)
+                isComplete = false
+            }
+        }
+        return isComplete
+    }
+
     private suspend fun importXtream(
         title: String,
         basicUrl: String,

@@ -49,6 +49,13 @@ interface PlaylistRepository {
         callback: (count: Int) -> Unit = {}
     )
 
+    /**
+     * Brings the films and the series that the panels added since the last time. Channels stay for
+     * whoever asks, so that nothing changes under what is on.
+     * @return false when some panel did not answer.
+     */
+    suspend fun refreshTitles(): Boolean
+
     suspend fun insertEpgAsPlaylist(title: String, epg: String)
 
     suspend fun refresh(
