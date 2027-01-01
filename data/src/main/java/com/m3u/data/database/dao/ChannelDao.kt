@@ -275,6 +275,12 @@ interface ChannelDao {
     @Query("SELECT id, url FROM streams WHERE playlist_url = :playlistUrl")
     suspend fun getChannelUrls(playlistUrl: String): List<ChannelUrl>
 
+    @Query("SELECT url, `group` FROM streams WHERE playlist_url = :playlistUrl")
+    suspend fun getSavedCategories(playlistUrl: String): List<ChannelCategory>
+
+    @Query("DELETE FROM streams WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Int>)
+
     @Query("SELECT url, seen FROM streams WHERE playlist_url = :playlistUrl AND seen > 0")
     suspend fun getSeen(playlistUrl: String): List<ChannelSeen>
 
@@ -308,8 +314,8 @@ interface ChannelDao {
     @Query("SELECT relation_id FROM streams WHERE relation_id IS NOT NULL AND playlist_url IN (:playlistUrls) AND (favourite = 1 OR hidden = 1)")
     suspend fun getFavOrHiddenRelationIdsByPlaylistUrl(vararg playlistUrls: String): List<String>
 
-    @Query("SELECT url FROM streams WHERE relation_id IS NULL AND playlist_url IN (:playlistUrls) AND (favourite = 1 OR hidden = 1)")
-    suspend fun getFavOrHiddenUrlsByPlaylistUrlNotContainsRelationId(vararg playlistUrls: String): List<String>
+    @Query("SELECT url, relation_id AS relationId, title FROM streams WHERE playlist_url IN (:playlistUrls) AND (favourite = 1 OR hidden = 1)")
+    suspend fun getKept(vararg playlistUrls: String): List<KeptChannel>
 
     @Query("SELECT url FROM streams WHERE playlist_url = :playlistUrl AND (favourite = 1 OR hidden = 1)")
     suspend fun getFavOrHiddenUrlsByPlaylistUrl(playlistUrl: String): List<String>
@@ -541,6 +547,66 @@ interface ChannelDao {
     @Query("UPDATE streams SET seen = :target WHERE id = :id")
     suspend fun updateSeen(id: Int, target: Long)
 
+    // An update of the playlist replaces its rows in one transaction. These find the row that is there now and
+    // change it in another one, so they never wait for a download.
+    @Transaction
+    suspend fun switchFavourite(selected: Channel) {
+        val current = getCurrentVersion(selected) ?: return
+        favouriteOrUnfavourite(current.id, !current.favourite)
+    }
+
+    /** What the person marked stays as it is. */
+    @Transaction
+    suspend fun renameUnmarked(id: Int, title: String) {
+        val current = get(id)?.takeUnless { it.favourite || it.hidden } ?: return
+        insertOrReplace(current.copy(title = title))
+    }
+
+    @Transaction
+    suspend fun hideCurrent(selected: Channel, target: Boolean) {
+        val current = getCurrentVersion(selected) ?: return
+        hide(current.id, target)
+    }
+
+    @Transaction
+    suspend fun updateSeenOfCurrent(selected: Channel, target: Long) {
+        val current = getCurrentVersion(selected) ?: return
+        updateSeen(current.id, target)
+    }
+
+    /** The row that [selected] is now: an update of its playlist may have given it another one. */
+    suspend fun getCurrentVersion(selected: Channel): Channel? {
+        val relationId = selected.relationId?.takeIf(String::isNotBlank)
+        val sameId = get(selected.id)
+        val sameStableIdentity = if (relationId != null) {
+            sameId?.relationId == relationId
+        } else {
+            sameId?.url == selected.url
+        }
+        if (
+            sameId?.playlistUrl == selected.playlistUrl &&
+            sameStableIdentity
+        ) {
+            return sameId
+        }
+        val sameUrl = getByPlaylistUrlAndUrl(
+            playlistUrl = selected.playlistUrl,
+            url = selected.url,
+        )
+        if (
+            sameUrl != null &&
+            (relationId == null || sameUrl.relationId == relationId)
+        ) {
+            return sameUrl
+        }
+        return relationId?.let { stableId ->
+            getByPlaylistUrlAndRelationId(
+                playlistUrl = selected.playlistUrl,
+                relationId = stableId,
+            )
+        }
+    }
+
     /** In the order of the list on the screen: next is the one below. */
     @Query(
         """
@@ -646,6 +712,19 @@ data class PlaylistCategory(
 data class ChannelSeen(
     val url: String,
     val seen: Long,
+)
+
+data class ChannelCategory(
+    val url: String,
+    @ColumnInfo(name = "group")
+    val category: String,
+)
+
+/** A channel the person marked, which an update leaves as it is. */
+data class KeptChannel(
+    val url: String,
+    val relationId: String?,
+    val title: String,
 )
 
 data class ChannelUrl(

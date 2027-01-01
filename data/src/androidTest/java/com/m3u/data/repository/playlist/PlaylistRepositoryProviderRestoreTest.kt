@@ -150,7 +150,7 @@ class PlaylistRepositoryProviderRestoreTest {
     }
 
     @Test
-    fun mutablePlaylistAndChannelStateWaitsForMaintenance() = runBlocking {
+    fun playlistStateWaitsForMaintenanceAndChannelStateDoesNot() = runBlocking {
         withTestRepository { database, repository, context ->
             val playlist = Playlist(
                 title = "Original",
@@ -188,6 +188,11 @@ class PlaylistRepositoryProviderRestoreTest {
             }
             maintenanceEntered.await()
 
+            withTimeout(5_000) {
+                channelRepository.favouriteOrUnfavourite(channel.id)
+                channelRepository.hide(channel.id, target = true)
+                channelRepository.reportPlayed(channel.id)
+            }
             val mutations = listOf(
                 async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                     repository.pinOrUnpinCategory(playlist.url, "News")
@@ -213,27 +218,10 @@ class PlaylistRepositoryProviderRestoreTest {
                 async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                     repository.onUpdatePlaylistAutoRefreshProgrammes(playlist.url)
                 },
-                async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-                    channelRepository.favouriteOrUnfavourite(channel.id)
-                },
-                async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-                    channelRepository.hide(channel.id, target = true)
-                },
-                async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-                    channelRepository.reportPlayed(channel.id)
-                },
             )
 
             try {
                 assertEquals(playlist, database.playlistDao().get(playlist.url))
-                assertEquals(channel, database.channelDao().get(channel.id))
-                database.channelDao().delete(channel)
-                database.channelDao().insertOrReplace(
-                    channel.copy(
-                        id = 56,
-                        url = "https://playlist.example/refreshed-news.ts",
-                    )
-                )
             } finally {
                 releaseMaintenance.complete(Unit)
             }
@@ -250,11 +238,38 @@ class PlaylistRepositoryProviderRestoreTest {
             assertEquals(listOf(epg.url), updatedPlaylist.epgUrls)
             assertTrue(updatedPlaylist.autoRefreshProgrammes)
 
-            assertNull(database.channelDao().get(channel.id))
-            val updatedChannel = requireNotNull(database.channelDao().get(56))
+            val updatedChannel = requireNotNull(database.channelDao().get(channel.id))
             assertTrue(updatedChannel.favourite)
             assertTrue(updatedChannel.hidden)
             assertTrue(updatedChannel.seen > 0L)
+        }
+    }
+
+    @Test
+    fun channelStateFollowsARowThatWasReplaced() = runBlocking {
+        withTestRepository { database, _, _ ->
+            val old = Channel(
+                id = 55,
+                title = "News",
+                category = "News",
+                playlistUrl = "https://playlist.example/live.m3u",
+                url = "https://playlist.example/news.ts",
+                relationId = "news",
+            )
+            database.playlistDao().insertOrReplace(
+                Playlist(title = "TV", url = old.playlistUrl, source = DataSource.M3U)
+            )
+            val dao = database.channelDao()
+            dao.insertOrReplace(old.copy(id = 56, url = "https://playlist.example/refreshed-news.ts"))
+
+            dao.switchFavourite(old)
+            dao.hideCurrent(old, target = true)
+            dao.updateSeenOfCurrent(old, target = 9)
+
+            val current = requireNotNull(dao.get(56))
+            assertTrue(current.favourite)
+            assertTrue(current.hidden)
+            assertEquals(9L, current.seen)
         }
     }
 
@@ -1058,9 +1073,10 @@ class PlaylistRepositoryProviderRestoreTest {
         override suspend fun getSeriesInfoOrThrow(
             input: XtreamInput,
             seriesId: Int,
+            userAgent: String?,
         ): XtreamChannelInfo = error("Not used")
 
-        override fun parse(input: XtreamInput): Flow<XtreamData> = flow {
+        override fun parse(input: XtreamInput, userAgent: String?): Flow<XtreamData> = flow {
             emit(
                 XtreamLive(
                     categoryId = 1,
@@ -1076,7 +1092,7 @@ class PlaylistRepositoryProviderRestoreTest {
 
         override suspend fun getInfo(input: XtreamInput): XtreamInfo = error("Not used")
 
-        override suspend fun getXtreamOutput(input: XtreamInput): XtreamOutput = XtreamOutput(
+        override suspend fun getXtreamOutput(input: XtreamInput, userAgent: String?): XtreamOutput = XtreamOutput(
             allowedOutputFormats = listOf("ts"),
             serverProtocol = "https",
             port = 443,

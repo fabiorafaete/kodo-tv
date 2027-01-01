@@ -10,7 +10,6 @@ import com.m3u.data.database.model.Channel
 import com.m3u.data.repository.parental.ContentFilter
 import com.m3u.data.repository.parental.ContentRule
 import com.m3u.data.repository.parental.LeftOut
-import com.m3u.data.repository.playlist.PlaylistDataMaintenanceCoordinator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -83,60 +82,18 @@ internal class ChannelRepositoryImpl @Inject constructor(
         if (relationIds.isEmpty()) emptyList() else channelDao.getByRelationIds(relationIds)
 
     override suspend fun favouriteOrUnfavourite(id: Int) {
-        val selected = channelDao.get(id) ?: return
-        PlaylistDataMaintenanceCoordinator.withExclusive {
-            val current = resolveCurrentVersion(selected) ?: return@withExclusive
-            channelDao.favouriteOrUnfavourite(current.id, !current.favourite)
-        }
+        channelDao.switchFavourite(channelDao.get(id) ?: return)
     }
 
     override suspend fun hide(id: Int, target: Boolean) {
-        val selected = channelDao.get(id) ?: return
-        PlaylistDataMaintenanceCoordinator.withExclusive {
-            val current = resolveCurrentVersion(selected) ?: return@withExclusive
-            channelDao.hide(current.id, target)
-        }
+        channelDao.hideCurrent(channelDao.get(id) ?: return, target)
     }
 
     override suspend fun reportPlayed(id: Int) {
-        val selected = channelDao.get(id) ?: return
-        PlaylistDataMaintenanceCoordinator.withExclusive {
-            val currentVersion = resolveCurrentVersion(selected) ?: return@withExclusive
-            val current = kotlin.time.Clock.System.now().toEpochMilliseconds()
-            channelDao.updateSeen(currentVersion.id, current)
-        }
-    }
-
-    private suspend fun resolveCurrentVersion(selected: Channel): Channel? {
-        val relationId = selected.relationId?.takeIf(String::isNotBlank)
-        val sameId = channelDao.get(selected.id)
-        val sameStableIdentity = if (relationId != null) {
-            sameId?.relationId == relationId
-        } else {
-            sameId?.url == selected.url
-        }
-        if (
-            sameId?.playlistUrl == selected.playlistUrl &&
-            sameStableIdentity
-        ) {
-            return sameId
-        }
-        val sameUrl = channelDao.getByPlaylistUrlAndUrl(
-            playlistUrl = selected.playlistUrl,
-            url = selected.url,
+        channelDao.updateSeenOfCurrent(
+            selected = channelDao.get(id) ?: return,
+            target = Clock.System.now().toEpochMilliseconds(),
         )
-        if (
-            sameUrl != null &&
-            (relationId == null || sameUrl.relationId == relationId)
-        ) {
-            return sameUrl
-        }
-        return relationId?.let { stableId ->
-            channelDao.getByPlaylistUrlAndRelationId(
-                playlistUrl = selected.playlistUrl,
-                relationId = stableId,
-            )
-        }
     }
 
     /** Of a query that failed nothing is known, so nothing is shown. */

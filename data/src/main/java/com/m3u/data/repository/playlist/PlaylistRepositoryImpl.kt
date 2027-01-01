@@ -19,6 +19,7 @@ import com.m3u.data.api.OkhttpClient
 import com.m3u.data.database.M3UDatabase
 import com.m3u.data.database.dao.ChannelDao
 import com.m3u.data.database.dao.ChannelSeen
+import com.m3u.data.database.dao.KeptChannel
 import com.m3u.data.database.dao.PlaylistDao
 import com.m3u.data.database.dao.ProgrammeDao
 import com.m3u.data.database.dao.ProviderDao
@@ -32,6 +33,7 @@ import com.m3u.data.database.model.toMap
 import com.m3u.data.parser.m3u.M3UParser
 import com.m3u.data.parser.m3u.toChannel
 import com.m3u.data.parser.xtream.XtreamAccountFinder
+import com.m3u.data.parser.xtream.XtreamCategory
 import com.m3u.data.parser.xtream.XtreamEpisodeInfo
 import com.m3u.data.parser.xtream.XtreamInput
 import com.m3u.data.parser.xtream.XtreamLive
@@ -81,6 +83,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -253,20 +256,24 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         val existingPlaylistUrls = arrayOf(sourceUrl, internalUrl).distinct().toTypedArray()
         // A playlist already imported as M3U stays M3U, with its favourites.
         val isNew = existingPlaylistUrls.all { playlistDao.get(it) == null }
+        val userAgent = existingPlaylistUrls.firstNotNullOfOrNull { playlistDao.get(it)?.userAgent }
         val accountFinder = XtreamAccountFinder()
+        // Of what is marked while the playlist downloads, the address is enough.
+        val missingKeptUrls = channelDao.getKept(*existingPlaylistUrls).mapTo(HashSet(), KeptChannel::url)
         val stagedChannels = flow {
-            openM3uInputOrThrow(inputUrl).use { input ->
+            openM3uInputOrThrow(inputUrl, userAgent).use { input ->
                 var isFirst = true
                 m3uParser.parse(input.buffered()).collect { parsed ->
-                    // A page or the answer of an API would become a channel that never plays.
-                    if (isFirst && parsed.url.firstOrNull() in NOT_AN_ADDRESS) {
+                    if (isFirst && parsed.isNotFromAPlaylist()) {
                         throw IOException("The address did not answer with a playlist")
                     }
                     isFirst = false
                     accountFinder.see(parsed.url)
+                    val channel = parsed.toChannel(internalUrl)
+                    missingKeptUrls -= channel.url
                     emit(
                         StagedChannel(
-                            channel = parsed.toChannel(internalUrl),
+                            channel = channel,
                             preservationRelationId = parsed.id.takeIf(String::isNotBlank),
                         )
                     )
@@ -281,27 +288,25 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         try {
             // The file lists every episode by itself; the panel tells channels, films and series apart.
             accountFinder.account?.takeIf { isNew }?.let { findXtreamAccount(it) }?.let { return it }
+            val existingCount = existingPlaylistUrls.sumOf { channelDao.countByPlaylistUrl(it) }
+            // Panels answer with nothing when an account is over.
+            if (existingCount > 0 && staging.recordCount == 0) {
+                throw IOException("The address answered with an empty playlist")
+            }
+            // A file is what the person chose, and it comes whole.
+            val mayRemove = !inputUrl.isSupportedNetworkUrl() ||
+                shrinkGuard.mayRemove(internalUrl, existing = existingCount, received = staging.recordCount)
             val playlistStrategy = settings[PreferencesKeys.PLAYLIST_STRATEGY]
             val commitDatabase: suspend () -> Unit = {
                 database.withTransaction {
-                    val favOrHiddenRelationIds = when (playlistStrategy) {
-                        PlaylistStrategy.ALL -> emptySet()
-                        PlaylistStrategy.KEEP ->
-                            channelDao
-                                .getFavOrHiddenRelationIdsByPlaylistUrl(*existingPlaylistUrls)
-                                .toHashSet()
-                        else -> emptySet()
-                    }
-                    val favOrHiddenUrls = when (playlistStrategy) {
-                        PlaylistStrategy.ALL -> emptySet()
-                        PlaylistStrategy.KEEP ->
-                            channelDao
-                                .getFavOrHiddenUrlsByPlaylistUrlNotContainsRelationId(
-                                    *existingPlaylistUrls
-                                )
-                                .toHashSet()
-                        else -> emptySet()
-                    }
+                    val kept = KeptM3uChannels(
+                        kept = if (playlistStrategy == PlaylistStrategy.KEEP) {
+                            channelDao.getKept(*existingPlaylistUrls)
+                        } else {
+                            emptyList()
+                        },
+                        missingUrls = missingKeptUrls,
+                    )
                     if (sourceUrl != internalUrl) {
                         playlistDao.updateUrl(sourceUrl, internalUrl)
                     }
@@ -311,24 +316,26 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                         source = DataSource.M3U,
                     ) ?: Playlist(title, internalUrl, source = DataSource.M3U)
                     val seen = channelDao.getSeen(internalUrl)
-                    deleteChannelsForImport(internalUrl, playlistStrategy)
+                    val replacedIds = if (mayRemove) {
+                        deleteChannelsForImport(internalUrl, playlistStrategy)
+                        emptyMap()
+                    } else {
+                        channelDao.getChannelUrls(internalUrl).groupBy({ it.url }, { it.id })
+                    }
                     playlistDao.insertOrReplace(playlist)
                     staging.forEachBatch(BUFFER_M3U_CAPACITY) { staged ->
                         val channelsToInsert = staged
                             .asSequence()
                             .filterNot { record ->
-                                val relationId = record.preservationRelationId
-                                playlistStrategy == PlaylistStrategy.KEEP &&
-                                    (
-                                        if (relationId == null) {
-                                            record.channel.url in favOrHiddenUrls
-                                        } else {
-                                            relationId in favOrHiddenRelationIds
-                                        }
-                                    )
+                                kept.isKept(
+                                    url = record.channel.url,
+                                    relationId = record.preservationRelationId,
+                                    title = record.channel.title,
+                                )
                             }
                             .map(StagedChannel::channel)
                             .toList()
+                        deleteReplaced(channelsToInsert.flatMap { replacedIds[it.url].orEmpty() })
                         if (channelsToInsert.isNotEmpty()) {
                             channelDao.insertOrReplaceAll(*channelsToInsert.toTypedArray())
                         }
@@ -373,6 +380,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         callback: (count: Int) -> Unit
     ): Unit = PlaylistDataMaintenanceCoordinator.withExclusive {
         val input = XtreamInput(basicUrl, username, password, type)
+        val userAgent = accountUserAgent(input)
         val (
             liveCategories,
             vodCategories,
@@ -381,7 +389,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             serverProtocol,
             port
         ) = withContext(Dispatchers.IO) {
-            xtreamParser.getXtreamOutput(input)
+            xtreamParser.getXtreamOutput(input, userAgent)
         }
 
         // we like ts but not m3u8.
@@ -425,7 +433,8 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             if (!hasExistingData && manifestFile.exists()) {
                 manifestFile.delete()
             }
-            val rustTabFile = if (type == null) {
+            // The native import always introduces itself as the app.
+            val rustTabFile = if (type == null && userAgent == null) {
                 runCatching {
                     val tempFile = XtreamSyncFiles.createDelta(context.cacheDir)
                     val summaryJson = withContext(Dispatchers.IO) {
@@ -632,8 +641,18 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 }
                 return@withPlaylists
             }
-            val received = HashSet<String>()
-            val stagedChannels = xtreamParser.parse(input).map { current ->
+            val received = HashMap<String, Int>()
+            val categoryOfLive = categoriesOf(livePlaylistUrl.takeIf { requiredLives }, liveCategories)
+            val categoryOfVod = categoriesOf(vodPlaylistUrl.takeIf { requiredVods }, vodCategories)
+            val categoryOfSeries = categoriesOf(seriesPlaylistUrl.takeIf { requiredSeries }, serialCategories)
+            // Without a number there is nothing to play. An error in the place of the list looks like that too.
+            val stagedChannels = xtreamParser.parse(input, userAgent).filter { current ->
+                when (current) {
+                    is XtreamLive -> current.streamId
+                    is XtreamVod -> current.streamId
+                    is XtreamSerial -> current.seriesId
+                } != null
+            }.map { current ->
                 when (current) {
                     is XtreamLive -> StagedChannel(
                         channel = current.toChannel(
@@ -641,10 +660,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             username = username,
                             password = password,
                             playlistUrl = livePlaylistUrl,
-                            category = liveCategories
-                                .find { it.categoryId == current.categoryId }
-                                ?.categoryName
-                                .orEmpty(),
+                            category = categoryOfLive(current.categoryId, current.streamId),
                             containerExtension = liveContainerExtension,
                         ),
                         preservationRelationId = current.streamId?.toString(),
@@ -656,10 +672,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             username = username,
                             password = password,
                             playlistUrl = vodPlaylistUrl,
-                            category = vodCategories
-                                .find { it.categoryId == current.categoryId }
-                                ?.categoryName
-                                .orEmpty(),
+                            category = categoryOfVod(current.categoryId, current.streamId),
                         ),
                         preservationRelationId = current.streamId?.toString(),
                     )
@@ -671,10 +684,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             username = username,
                             password = password,
                             playlistUrl = seriesPlaylistUrl,
-                            category = serialCategories
-                                .find { it.categoryId == current.categoryId }
-                                ?.categoryName
-                                .orEmpty(),
+                            category = categoryOfSeries(current.categoryId, current.seriesId),
                         ),
                         preservationRelationId = current.seriesId?.toString(),
                     )
@@ -683,16 +693,17 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             val staging = stageChannels(
                 progressBatchSize = BUFFER_XTREAM_CAPACITY,
                 callback = callback,
-                channels = stagedChannels.onEach { received += it.channel.playlistUrl },
+                channels = stagedChannels.onEach { received.merge(it.channel.playlistUrl, 1, Int::plus) },
             )
             try {
-                val emptied = playlistsLeftEmpty(
-                    existing = requiredPlaylistUrls.associateWith { channelDao.countByPlaylistUrl(it) },
-                    received = received,
-                )
+                val existing = requiredPlaylistUrls.associateWith { channelDao.countByPlaylistUrl(it) }
+                val emptied = playlistsLeftEmpty(existing = existing, received = received.keys)
                 if (emptied.isNotEmpty()) {
                     throw IOException("The provider sent nothing for ${emptied.size} playlists")
                 }
+                val shrunkPlaylistUrls = existing.filterNot { (url, count) ->
+                    shrinkGuard.mayRemove(url, existing = count, received = received[url] ?: 0)
+                }.keys
                 val playlistStrategy = settings[PreferencesKeys.PLAYLIST_STRATEGY]
                 database.withTransaction {
                     val favOrHiddenRelationIdsByPlaylistUrl: Map<String, Set<String>> =
@@ -709,8 +720,13 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                         currentXtreamPlaylist(title, playlistUrl)
                     }
                     val seen = requiredPlaylistUrls.associateWith { url -> channelDao.getSeen(url) }
+                    val replacedIds = shrunkPlaylistUrls.associateWith { url ->
+                        channelDao.getChannelUrls(url).groupBy({ it.url.xtreamStreamId() }, { it.id })
+                    }
                     requiredPlaylists.forEach { playlist ->
-                        deleteChannelsForImport(playlist.url, playlistStrategy)
+                        if (playlist.url !in shrunkPlaylistUrls) {
+                            deleteChannelsForImport(playlist.url, playlistStrategy)
+                        }
                         playlistDao.insertOrReplace(playlist)
                     }
                     // What the person marked stays as it is, but still has to find its guide.
@@ -740,6 +756,11 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                             }
                             .map(StagedChannel::channel)
                             .toList()
+                        deleteReplaced(
+                            channelsToInsert.flatMap { channel ->
+                                replacedIds[channel.playlistUrl]?.get(channel.url.xtreamStreamId()).orEmpty()
+                            }
+                        )
                         if (channelsToInsert.isNotEmpty()) {
                             channelDao.insertOrReplaceAll(*channelsToInsert.toTypedArray())
                         }
@@ -824,6 +845,38 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                 channelDao.deleteByPlaylistUrlIgnoreFavOrHidden(playlistUrl)
         }
     }
+
+    /** Of a playlist that keeps what did not come, only what did is replaced. */
+    private suspend fun deleteReplaced(ids: List<Int>) {
+        ids.chunked(SEEN_BATCH).forEach { channelDao.deleteByIds(it) }
+    }
+
+    /** The categories may fail alone, and then each item stays in the one it had. */
+    private suspend fun categoriesOf(
+        playlistUrl: String?,
+        categories: List<XtreamCategory>,
+    ): (categoryId: Int?, itemId: Int?) -> String {
+        val names = HashMap<Int?, String>()
+        categories.forEach { names.putIfAbsent(it.categoryId, it.categoryName.orEmpty()) }
+        val saved = if (playlistUrl == null || categories.isNotEmpty()) {
+            emptyMap()
+        } else {
+            channelDao.getSavedCategories(playlistUrl).associate { it.url.xtreamStreamId() to it.category }
+        }
+        return { categoryId, itemId -> names[categoryId] ?: saved[itemId.toString()].orEmpty() }
+    }
+
+    /** An account is up to three playlists, and the person may have set it in only one of them. */
+    private suspend fun accountUserAgent(input: XtreamInput): String? = playlistDao.getAll()
+        .filter { it.source == DataSource.Xtream && !it.userAgent.isNullOrBlank() }
+        .mapNotNull { playlist ->
+            XtreamInput.decodeFromPlaylistUrlOrNull(playlist.url)
+                ?.takeIf { it.username == input.username && it.password == input.password }
+                ?.takeIf { it.basicUrl.toUri().host == input.basicUrl.toUri().host }
+                ?.let { it.type to playlist.userAgent }
+        }
+        .let { found -> found.firstOrNull { it.first == input.type } ?: found.firstOrNull() }
+        ?.second
 
     /** Without this, updating a playlist empties "continue watching". */
     private suspend fun restoreSeen(playlistUrl: String, seen: List<ChannelSeen>) {
@@ -1400,6 +1453,8 @@ internal class PlaylistRepositoryImpl @Inject constructor(
     }
         .flowOn(Dispatchers.Default)
 
+    private val shrinkGuard by lazy { ShrinkGuard(File(context.noBackupFilesDir, "playlist-shrink")) }
+
     private val syncDirectory: File get() = File(context.filesDir, "kodo_sync")
 
     /** What is left of the playlists that are gone. They are gone even if this fails: the next time tries again. */
@@ -1414,6 +1469,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             withContext(Dispatchers.IO) {
                 XtreamSyncFiles.deleteUnusedManifests(syncDirectory, playlists)
                 XtreamSyncFiles.deleteDeltas(context.cacheDir)
+                shrinkGuard.deleteUnused(playlists.map(Playlist::url))
             }
             // The finished work of an account still holds its password.
             workManager.pruneWork().await()
@@ -1507,7 +1563,8 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         val playlist = checkNotNull(get(series.playlistUrl)) { "playlist is not exist" }
         val seriesInfo = xtreamParser.getSeriesInfoOrThrow(
             input = XtreamInput.decodeFromPlaylistUrl(playlist.url),
-            seriesId = Url(series.url).rawSegments.last().toInt()
+            seriesId = Url(series.url).rawSegments.last().toInt(),
+            userAgent = playlist.userAgent,
         )
         titleDetailsStore.keep(series, seriesInfo.info)
         return seasonsInOrder(
@@ -1798,21 +1855,22 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun openM3uInputOrThrow(url: String): InputStream = when {
-        url.isSupportedNetworkUrl() -> openNetworkInput(url)
+    private fun openM3uInputOrThrow(url: String, userAgent: String?): InputStream = when {
+        url.isSupportedNetworkUrl() -> openNetworkInput(url, userAgent)
         url.isSupportedAndroidUrl() -> openAndroidInput(url)
         else -> throw IOException("Unsupported playlist location")
     }
 
-    private fun openNetworkInput(url: String): InputStream {
+    private fun openNetworkInput(url: String, userAgent: String?): InputStream {
         val request = Request.Builder()
             .url(url)
+            .apply { if (!userAgent.isNullOrBlank()) header("User-Agent", userAgent) }
             .build()
         val response = okHttpClient.newCall(request).execute()
         if (!response.isSuccessful) {
             response.close()
             if (response.code == NO_ANSWER) {
-                url.toPlainHttpOrNull()?.let { return openNetworkInput(it) }
+                url.toPlainHttpOrNull()?.let { return openNetworkInput(it, userAgent) }
                 throw IOException(context.getString(string.data_error_server_unreachable))
             }
             throw IOException("Unable to download playlist (HTTP ${response.code})")
@@ -1842,9 +1900,6 @@ internal fun <T> seasonsInOrder(episodesBySeason: Map<String, List<T>>): List<T>
     .entries
     .sortedBy { (season, _) -> season.toIntOrNull() ?: Int.MAX_VALUE }
     .flatMap { (_, episodes) -> episodes }
-
-/** How JSON and web pages begin. */
-private val NOT_AN_ADDRESS = setOf('{', '[', '<')
 
 /** The number in `http://host/live/user/password/293.ts`, whatever the format asked for. */
 internal fun String.xtreamStreamId(): String = substringAfterLast('/').substringBefore('.')

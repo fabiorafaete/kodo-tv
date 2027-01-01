@@ -4,17 +4,19 @@ import kotlinx.coroutines.flow.Flow
 
 typealias XtreamInput = dev.oxyroid.parser.xtream.XtreamInput
 
+/** Some servers only answer the `User-Agent` the person gave to the playlist. */
 interface XtreamParser {
 	suspend fun getSeriesInfoOrThrow(
 		input: XtreamInput,
 		seriesId: Int,
+		userAgent: String? = null,
 	): XtreamChannelInfo
 
-	fun parse(input: XtreamInput): Flow<XtreamData>
+	fun parse(input: XtreamInput, userAgent: String? = null): Flow<XtreamData>
 
 	suspend fun getInfo(input: XtreamInput): XtreamInfo
 
-	suspend fun getXtreamOutput(input: XtreamInput): XtreamOutput
+	suspend fun getXtreamOutput(input: XtreamInput, userAgent: String? = null): XtreamOutput
 
 	companion object {
 		fun createInfoUrl(

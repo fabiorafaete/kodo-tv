@@ -113,10 +113,7 @@ internal class MatchRepositoryImpl @Inject constructor(
             val known = idByStream[streamId.toString()]?.let { channelDao.get(it) }
             if (known != null) {
                 val renamed = known.copy(title = name)
-                // What the person marked stays as it is.
-                if (known.title.trim() != name && !known.favourite && !known.hidden) {
-                    channelDao.insertOrReplace(renamed)
-                }
+                if (known.title.trim() != name) channelDao.renameUnmarked(known.id, name)
                 renamed.takeUnless(Channel::hidden)
             } else {
                 val channel = Channel(
