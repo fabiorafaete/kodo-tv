@@ -246,7 +246,6 @@ class SubscriptionWorker @AssistedInject constructor(
                             notificationManager.notify(notificationId, notification)
                         }
                         fetchNewGuides(before)
-                        SeriesWorker.now(workManager)
                         createN10nBuilder()
                             .setContentText(findCompleteContentText(total))
                             .buildThenNotify()

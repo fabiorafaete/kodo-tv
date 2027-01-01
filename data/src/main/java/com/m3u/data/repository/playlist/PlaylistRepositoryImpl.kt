@@ -63,6 +63,7 @@ import com.m3u.data.repository.provider.ProviderLifecycleCoordinator
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
 import com.m3u.data.repository.title.TitleDetailsStore
 import com.m3u.data.repository.parental.ContentFilter
+import com.m3u.data.worker.SeriesWorker
 import com.m3u.data.worker.SubscriptionWorker
 import com.m3u.data.worker.ProviderRefreshWorker
 import com.m3u.data.worker.epgSubscriptionWorkName
@@ -237,7 +238,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
             }
         }
         if (account != null) {
-            importXtream(title, account.basicUrl, account.username, account.password, null, callback)
+            addXtream(title, account.basicUrl, account.username, account.password, null, callback)
         }
     }
 
@@ -369,7 +370,20 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         password: String,
         type: String?,
         callback: (count: Int) -> Unit
-    ): Unit = importXtream(title, basicUrl.toXtreamServer(), username, password, type, callback)
+    ): Unit = addXtream(title, basicUrl.toXtreamServer(), username, password, type, callback)
+
+    /** However an account arrives, by its login or by a link, it also gets the dates of its series. */
+    private suspend fun addXtream(
+        title: String,
+        basicUrl: String,
+        username: String,
+        password: String,
+        type: String?,
+        callback: (count: Int) -> Unit
+    ) {
+        importXtream(title, basicUrl, username, password, type, callback)
+        if (type == null || type == DataSource.Xtream.TYPE_SERIES) SeriesWorker.now(workManager)
+    }
 
     private suspend fun importXtream(
         title: String,
@@ -1285,6 +1299,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
                     }
                 }
             }
+            SeriesWorker.now(workManager)
         } finally {
             BackupStagingFiles.release(stagedBackup)
         }
