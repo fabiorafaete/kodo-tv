@@ -50,7 +50,6 @@ import androidx.media3.transformer.InAppFragmentedMp4Muxer
 import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.TransformationRequest
 import androidx.media3.transformer.Transformer
-import com.m3u.core.foundation.architecture.Publisher
 import com.m3u.core.foundation.architecture.preferences.PreferencesKeys
 import com.m3u.core.foundation.architecture.preferences.ReconnectMode
 import com.m3u.core.foundation.architecture.preferences.Settings
@@ -137,15 +136,13 @@ class PlayerManagerImpl @Inject constructor(
     private val cache: Cache,
     private val settings: Settings,
     private val tvCast: TvCast,
-    publisher: Publisher,
 ) : PlayerManager, MediaSession.Callback {
     private val timber = Timber.tag("PlayerManagerImpl")
     private val mainCoroutineScope = CoroutineScope(Dispatchers.Main)
     private val ioCoroutineScope = CoroutineScope(Dispatchers.IO)
 
     private val channelPreferenceProvider = ChannelPreferenceProvider(
-        directory = context.cacheDir.resolve("channel-preferences"),
-        appVersion = publisher.versionCode
+        directory = context.cacheDir.resolve("channel-preferences")
     )
 
     private val currentEpisodes = CurrentEpisodeStore(context)

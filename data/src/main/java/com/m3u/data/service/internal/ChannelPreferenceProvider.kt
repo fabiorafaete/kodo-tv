@@ -10,11 +10,10 @@ import java.io.File
 import java.security.MessageDigest
 
 internal class ChannelPreferenceProvider(
-    directory: File,
-    appVersion: Int
+    directory: File
 ) {
     private val limitedParallelism = Dispatchers.IO.limitedParallelism(1, "channel-preference")
-    private val cache = DiskLruCache.open(directory, appVersion, 3, 4 * 1024 * 1024) // 4mb
+    private val cache = openPreferenceCache(directory)
 
     suspend operator fun get(
         channelUrl: String
@@ -57,6 +56,31 @@ internal class ChannelPreferenceProvider(
         return hashBytes.joinToString("") { "%02x".format(it) }
     }
 }
+
+private const val FIRST_VERSION = 1
+private const val VALUES_PER_ENTRY = 3
+private const val MAX_BYTES = 4 * 1024 * 1024L
+
+/**
+ * The cache erases itself when it is opened with another version. It used to get the one of the app,
+ * so every update lost where each video was left; now it always gets the one it already has.
+ */
+internal fun openPreferenceCache(directory: File): DiskLruCache = DiskLruCache.open(
+    directory,
+    versionOf(directory) ?: FIRST_VERSION,
+    VALUES_PER_ENTRY,
+    MAX_BYTES,
+)
+
+/** The third line of the journal, after its name and the version of its format. */
+private fun versionOf(directory: File): Int? =
+    sequenceOf("journal", "journal.bkp")
+        .map(directory::resolve)
+        .firstOrNull(File::exists)
+        ?.let { journal ->
+            runCatching { journal.useLines { lines -> lines.elementAtOrNull(2)?.toIntOrNull() } }.getOrNull()
+        }
+        ?.takeIf { it > 0 }
 
 /**
  * @param cwPosition the continue watching position of the channel.
