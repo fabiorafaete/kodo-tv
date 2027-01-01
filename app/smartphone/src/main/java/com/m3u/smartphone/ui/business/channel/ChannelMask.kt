@@ -778,8 +778,8 @@ private fun MaskNavigateButton(
             },
             contentDescription = stringResource(
                 when (navigateRole) {
-                    MaskNavigateRole.Next -> string.ui_action_next_channel
-                    MaskNavigateRole.Previous -> string.ui_action_previous_channel
+                    MaskNavigateRole.Next -> string.ui_action_next
+                    MaskNavigateRole.Previous -> string.ui_action_previous
                 }
             ),
             interactionSource = interactionSource,
