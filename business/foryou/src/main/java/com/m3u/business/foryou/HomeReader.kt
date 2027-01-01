@@ -99,7 +99,7 @@ internal class HomeReader @Inject constructor(
 
     /**
      * The category the person pinned, or what came out last, or the releases of the server, or a
-     * little of each category.
+     * little of each category. Dubbed titles go first in any of them.
      */
     private suspend fun readTitles(
         kind: HomeRow.Kind,
@@ -110,7 +110,7 @@ internal class HomeReader @Inject constructor(
         val categories = visibleCategories(playlist)
         suspend fun firstWithTitles(chosen: List<String>): HomeRow? {
             for (category in chosen) {
-                val channels = channelsOf(playlist, category, continuing)
+                val channels = titlesOf(playlist, category, continuing)
                 if (channels.isNotEmpty()) return HomeRow(kind, playlist, category, channels)
             }
             return null
@@ -120,8 +120,9 @@ internal class HomeReader @Inject constructor(
         if (latest.isNotEmpty()) {
             return HomeRow(kind, playlist, category = null, channels = latest, isLatest = true)
         }
-        firstWithTitles(categories.filter(CategoryNames::isReleases))?.let { return it }
-        val channels = mixOf(playlist, categories, continuing)
+        val dubbedFirst = categories.sortedBy(::audioOfCategory)
+        firstWithTitles(dubbedFirst.filter(CategoryNames::isReleases))?.let { return it }
+        val channels = mixOf(playlist, dubbedFirst, continuing)
         return if (channels.isEmpty()) null
         else HomeRow(kind, playlist, category = null, channels = channels)
     }
@@ -136,6 +137,7 @@ internal class HomeReader @Inject constructor(
         val latest = channelRepository.getVisibleByRelationIds(playlist.url, releases)
             .filter { channel -> channel.category in categories && channel.id !in except }
             .sortedBy { channel -> places[channel.relationId] ?: Int.MAX_VALUE }
+            .dubbedFirst()
             .distinctVersions()
             .take(ROW_SIZE)
         // Two or three would look like all there is.
@@ -175,7 +177,7 @@ internal class HomeReader @Inject constructor(
         val some = mutableListOf<List<Channel>>()
         for (category in categories) {
             if (some.size == ROW_SIZE) break
-            channelsOf(playlist, category, except).takeIf { it.isNotEmpty() }?.let(some::add)
+            titlesOf(playlist, category, except).takeIf { it.isNotEmpty() }?.let(some::add)
         }
         return some.alternated().distinctVersions().take(ROW_SIZE)
     }
@@ -193,14 +195,21 @@ internal class HomeReader @Inject constructor(
         return channels.distinctVersions()
     }
 
-    private suspend fun channelsOf(
-        playlist: Playlist,
-        category: String,
-        except: Set<Int> = emptySet(),
-    ): List<Channel> = channelRepository
+    private suspend fun channelsOf(playlist: Playlist, category: String): List<Channel> = channelRepository
         // More than shown, because the versions of a title count once.
         .getVisibleByCategory(playlist.url, category, limit = CANDIDATES)
+        .distinctVersions()
+        .take(ROW_SIZE)
+
+    /** Films and series, of which the dubbed version is kept. */
+    private suspend fun titlesOf(
+        playlist: Playlist,
+        category: String,
+        except: Set<Int>,
+    ): List<Channel> = channelRepository
+        .getVisibleByCategory(playlist.url, category, limit = TITLE_CANDIDATES)
         .filterNot { channel -> channel.id in except }
+        .dubbedFirst()
         .distinctVersions()
         .take(ROW_SIZE)
 
@@ -219,6 +228,9 @@ internal class HomeReader @Inject constructor(
     private companion object {
         const val MAX_EVENTS = 30
         const val CANDIDATES = 40
+
+        /** Enough to find dubbed ones after many subtitled ones. */
+        const val TITLE_CANDIDATES = 200
         val SECTIONS = listOf(
             HomeRow.Kind.LIVE,
             HomeRow.Kind.MOVIES,

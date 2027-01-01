@@ -58,7 +58,7 @@ internal object CategoryNames {
 
 private val BRACKETS = Regex("""\[[^]]*]""")
 private val VERSIONS = Regex(
-    """\b(?:4k|8k|uhd|fhd|hd|sd|h\.?26[45]|hevc|1080p?|720p?|leg|legendado|dub|dublado|alt|hdr|cam)\b"""
+    """\b(?:4k|8k|uhd|fhd|hd|sd|h\.?26[45]|hevc|1080p?|720p?|leg|legendad[oa]s?|dub|dublad[oa]s?|alt|hdr|cam)\b"""
 )
 private val NOT_LETTERS_OR_DIGITS = Regex("""[^\p{L}\p{N}]+""")
 
