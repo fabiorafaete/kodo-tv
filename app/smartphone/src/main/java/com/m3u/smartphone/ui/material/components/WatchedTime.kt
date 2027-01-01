@@ -42,23 +42,30 @@ internal fun WatchedText(
 
         else -> ChannelMaskUtils.timeunitDisplayTest(position)
     }
-    val spoken = when {
-        progress.finished -> shown
-        progress.duration > 0L -> stringResource(
-            string.feat_channel_cd_progress_state,
-            spokenTime(position),
-            spokenTime(progress.duration.milliseconds),
-            percent
-        )
-
-        else -> spokenTime(position)
-    }
+    val spoken = spokenProgress(progress)
     Text(
         text = shown,
         style = style,
         maxLines = 1,
         modifier = modifier.clearAndSetSemantics { contentDescription = spoken }
     )
+}
+
+/** What [WatchedText] says to screen readers. */
+@Composable
+internal fun spokenProgress(progress: WatchProgress): String {
+    val position = progress.position.coerceAtLeast(0L).milliseconds
+    return when {
+        progress.finished -> stringResource(string.ui_watched)
+        progress.duration > 0L -> stringResource(
+            string.feat_channel_cd_progress_state,
+            spokenTime(position),
+            spokenTime(progress.duration.milliseconds),
+            PlaybackProgress.wholePercent(progress.position, progress.duration)
+        )
+
+        else -> spokenTime(position)
+    }
 }
 
 /** Only for the eyes: [WatchedText] says the same. Nothing while the duration is not known. */

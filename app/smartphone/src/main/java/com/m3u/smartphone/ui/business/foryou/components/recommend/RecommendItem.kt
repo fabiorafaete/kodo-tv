@@ -32,14 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.m3u.business.foryou.Recommend
@@ -52,6 +52,7 @@ import com.m3u.smartphone.ui.material.components.FontFamilies
 import com.m3u.smartphone.ui.material.components.WatchedBar
 import com.m3u.smartphone.ui.material.components.WatchedText
 import com.m3u.smartphone.ui.material.components.createPremiumBrush
+import com.m3u.smartphone.ui.material.components.spokenProgress
 import com.m3u.smartphone.ui.material.model.LocalSpacing
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -60,11 +61,10 @@ import kotlin.time.Duration.Companion.days
 @Composable
 internal fun RecommendItem(
     spec: Recommend.Spec,
-    pageOffset: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    RecommendItemLayout(pageOffset, onClick, modifier) {
+    RecommendItemLayout(onClick, modifier) {
         when (spec) {
             is Recommend.UnseenSpec -> UnseenContent(spec)
             is Recommend.DiscoverSpec -> DiscoverContent(spec)
@@ -76,7 +76,6 @@ internal fun RecommendItem(
 
 @Composable
 private fun RecommendItemLayout(
-    pageOffset: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
@@ -86,26 +85,16 @@ private fun RecommendItemLayout(
         shape = AbsoluteSmoothCornerShape(spacing.medium, 65),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurfaceVariant),
         onClick = onClick,
-        modifier = Modifier
-            .graphicsLayer {
-                lerp(
-                    start = 0.65f,
-                    stop = 1f,
-                    fraction = 1f - pageOffset.coerceIn(0f, 1f)
-                ).also { scale ->
-                    scaleX = scale
-                    scaleY = scale
-                }
-            }
-            .fillMaxHeight()
-            .then(modifier),
+        modifier = modifier.fillMaxHeight(),
         content = { content() }
     )
 }
 
+/** @param description all that the card says, for screen readers. */
 @Composable
 private fun RecommendItemContent(
     cover: String,
+    description: String,
     primaryContent: @Composable ColumnScope.() -> Unit,
     secondaryContent: (@Composable ColumnScope.() -> Unit)? = null,
     progress: WatchProgress? = null,
@@ -114,7 +103,13 @@ private fun RecommendItemContent(
     val context = LocalContext.current
     val spacing = LocalSpacing.current
 
-    Box(Modifier.fillMaxSize()) {
+    // Of the whole card: screen readers are not given the texts that are out of the screen, which
+    // would leave a card cut by the edge without a name.
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clearAndSetSemantics { contentDescription = description }
+    ) {
         val info = @Composable {
             Column(Modifier.padding(spacing.medium)) {
                 CompositionLocalProvider(
@@ -183,34 +178,28 @@ private fun UnseenContent(spec: Recommend.UnseenSpec) {
     val duration = remember(channel.seen) {
         Clock.System.now() - Instant.fromEpochMilliseconds(channel.seen)
     }
+    val label = stringResource(string.feat_foryou_recommend_unseen_label)
+    val unseenFor = when {
+        duration > 30.days -> stringResource(
+            string.feat_foryou_recommend_unseen_more_than_days,
+            30
+        )
+
+        duration > 1.days -> stringResource(
+            string.feat_foryou_recommend_unseen_days,
+            duration.inWholeDays
+        )
+
+        else -> stringResource(
+            string.feat_foryou_recommend_unseen_hours,
+            duration.inWholeHours
+        )
+    }.title()
     RecommendItemContent(
         cover = spec.channel.cover.orEmpty(),
-        primaryContent = {
-            Text(
-                text = stringResource(string.feat_foryou_recommend_unseen_label),
-                maxLines = 1
-            )
-        },
-        secondaryContent = {
-            Text(
-                text = when {
-                    duration > 30.days -> stringResource(
-                        string.feat_foryou_recommend_unseen_more_than_days,
-                        30
-                    )
-
-                    duration > 1.days -> stringResource(
-                        string.feat_foryou_recommend_unseen_days,
-                        duration.inWholeDays
-                    )
-
-                    else -> stringResource(
-                        string.feat_foryou_recommend_unseen_hours,
-                        duration.inWholeHours
-                    )
-                }.title()
-            )
-        },
+        description = listOf(label, unseenFor, channel.title.trim()).joinToString(),
+        primaryContent = { Text(text = label, maxLines = 1) },
+        secondaryContent = { Text(text = unseenFor) },
         content = {
             Text(
                 text = channel.title.trim(),
@@ -251,17 +240,17 @@ private fun CwContent(spec: Recommend.CwSpec) {
     val episode = remember(spec.episode, channel.title) {
         spec.episode?.removePrefix(channel.title)?.trim(' ', '-', ':')?.ifEmpty { spec.episode }
     }
+    val label = stringResource(
+        if (spec.isNew) string.feat_foryou_recommend_new_episode
+        else string.feat_foryou_recommend_cw_label
+    )
+    val watched = if (spec.isNew) null else spokenProgress(spec.progress)
     RecommendItemContent(
         cover = channel.cover.orEmpty(),
-        primaryContent = {
-            Text(
-                text = stringResource(
-                    if (spec.isNew) string.feat_foryou_recommend_new_episode
-                    else string.feat_foryou_recommend_cw_label
-                ),
-                maxLines = 1
-            )
-        },
+        description = listOfNotNull(label, episode, watched, channel.title.trim())
+            .filter(String::isNotEmpty)
+            .joinToString(),
+        primaryContent = { Text(text = label, maxLines = 1) },
         secondaryContent = {
             Row(horizontalArrangement = Arrangement.spacedBy(LocalSpacing.current.small)) {
                 if (!episode.isNullOrEmpty()) {
