@@ -20,9 +20,13 @@ import com.m3u.data.repository.parental.ContentFilter
 import com.m3u.data.repository.parental.ParentalControlImpl
 import com.m3u.data.repository.provider.ProviderLifecycleCoordinator
 import com.m3u.data.repository.provider.SubscriptionProviderRepository
+import com.m3u.data.repository.series.SeriesRepositoryImpl
 import com.m3u.data.repository.title.TitleDetailsStore
+import com.m3u.data.service.internal.CurrentEpisodeStore
+import com.m3u.data.service.internal.FinishedSeries
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
@@ -41,6 +45,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.lang.reflect.Proxy
+import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 
@@ -101,6 +106,9 @@ class PlaylistImportSafetyTest {
         server.close()
         database.close()
         File(context.noBackupFilesDir, "playlist-shrink").deleteRecursively()
+        WorkManager.getInstance(context).cancelUniqueWork("series-now").result.get()
+        listOf("series-releases", "finished-series", "new-episodes", "current-episodes")
+            .forEach(context::deleteSharedPreferences)
     }
 
     // M3U
@@ -341,5 +349,159 @@ class PlaylistImportSafetyTest {
         updateLives(lives(1..2))
         assertEquals(setOf<String?>("Special/1.0"), userAgents.toSet())
         assertEquals(3, userAgents.size)
+    }
+
+    // What is new
+
+    private var films = listOf(1, 2, 3)
+    private var series = mapOf(1 to "2026-01-01", 2 to "2026-02-01")
+    private var episodes = 2
+    private var filmDates = emptyMap<Int, LocalDate>()
+
+    private val seriesRepository = SeriesRepositoryImpl(context, OkHttpClient(), repository, dao)
+
+    private fun urlOf(type: String) = XtreamInput.encodeToPlaylistUrl(input.copy(type = type))
+    private val filmsUrl get() = urlOf(DataSource.Xtream.TYPE_VOD)
+    private val seriesUrl get() = urlOf(DataSource.Xtream.TYPE_SERIES)
+    private suspend fun titles(url: String) = dao.getByPlaylistUrl(url).map(Channel::title).sorted()
+
+    /** A whole panel, whose link lists the same as its account. */
+    private fun panel(request: RecordedRequest): MockResponse = MockResponse(
+        body = when (request.url.queryParameter("action")) {
+            null -> if (request.url.encodedPath != "/get.php") {
+                """{"user_info":{"auth":1,"status":"Active","allowed_output_formats":["ts"]},"server_info":{}}"""
+            } else {
+                "#EXTM3U\n#EXTINF:-1,Film 1\n${server.url("/movie/u/p/1.mp4")}\n" +
+                    "#EXTINF:-1,Series 1 S01E01\n${server.url("/series/u/p/100.mp4")}\n"
+            }
+            "get_live_categories", "get_vod_categories", "get_series_categories" -> categories
+            "get_live_streams" -> lives(1..3)
+            "get_vod_streams" -> films.joinToString(",", "[", "]") {
+                """{"stream_id":$it,"name":"Film $it","category_id":"2","container_extension":"mp4","releaseDate":"${filmDates[it] ?: ""}"}"""
+            }
+            "get_series" -> series.entries.joinToString(",", "[", "]") { (id, date) ->
+                """{"series_id":$id,"name":"Series $id","category_id":"2","releaseDate":"$date"}"""
+            }
+            "get_series_info" -> (1..episodes).joinToString(",", """{"info":{},"episodes":{"1":[""", "]}}") {
+                """{"id":"10$it","episode_num":"$it","title":"Episode $it","container_extension":"mp4"}"""
+            }
+            else -> "[]"
+        }
+    )
+
+    private suspend fun addAccount() {
+        answer = ::panel
+        repository.xtreamOrThrow("TV", input.basicUrl, input.username, input.password, null) {}
+    }
+
+    private fun releasesWork() = WorkManager.getInstance(context)
+        .getWorkInfosForUniqueWork("series-now").get().map { it.id }
+
+    @Test
+    fun everyWayToAddAnAccountLooksForItsReleases() = runBlocking {
+        answer = ::panel
+        val link = server.url("/get.php?username=u&password=p&type=m3u_plus&output=ts").toString()
+        val ways = mapOf<String, suspend () -> Unit>(
+            "login" to { addAccount() },
+            "link" to { repository.m3uOrThrow("TV", link) {} },
+        )
+        ways.forEach { (name, add) ->
+            listOf(liveUrl, filmsUrl, seriesUrl).forEach { url ->
+                dao.deleteByPlaylistUrl(url)
+                database.playlistDao().deleteByUrl(url)
+            }
+            val before = releasesWork()
+            add()
+            assertEquals(name, listOf("Series 1", "Series 2"), titles(seriesUrl))
+            assertEquals(name, 1, releasesWork().size)
+            assertTrue(name, releasesWork() != before)
+        }
+    }
+
+    @Test
+    fun newFilmsAndSeriesArriveByThemselves() = runBlocking {
+        addAccount()
+        val lives = dao.getByPlaylistUrl(liveUrl)
+        dao.switchFavourite(dao.getByPlaylistUrl(filmsUrl).first { it.title == "Film 1" })
+        dao.updateSeen(dao.getByPlaylistUrl(seriesUrl).first { it.title == "Series 1" }.id, 7)
+        films = films + 4
+        series = series + (3 to "2026-03-01")
+        val work = releasesWork()
+
+        assertTrue(repository.refreshTitles())
+
+        assertEquals((1..4).map { "Film $it" }, titles(filmsUrl))
+        assertEquals((1..3).map { "Series $it" }, titles(seriesUrl))
+        assertEquals(listOf("Film 1"), dao.getByPlaylistUrl(filmsUrl).filter(Channel::favourite).map(Channel::title))
+        assertEquals(7L, dao.getByPlaylistUrl(seriesUrl).first { it.title == "Series 1" }.seen)
+        assertEquals(lives, dao.getByPlaylistUrl(liveUrl))
+        // Whoever brings the titles looks for the dates right after, and not twice.
+        assertEquals(work, releasesWork())
+    }
+
+    @Test
+    fun aPanelThatIsDownLosesNothingAndAPlaylistRemovedStaysAway() = runBlocking {
+        addAccount()
+        database.playlistDao().deleteByUrl(filmsUrl)
+        dao.deleteByPlaylistUrl(filmsUrl)
+        answer = { MockResponse(code = 503) }
+        assertFalse(repository.refreshTitles())
+        assertEquals(listOf("Series 1", "Series 2"), titles(seriesUrl))
+        answer = ::panel
+        assertTrue(repository.refreshTitles())
+        assertEquals(null, database.playlistDao().get(filmsUrl))
+        assertEquals(0, dao.countByPlaylistUrl(filmsUrl))
+    }
+
+    @Test
+    fun aNewSeriesGoesFirstAndAnEmptyAnswerKeepsTheDates() = runBlocking {
+        addAccount()
+        assertTrue(seriesRepository.refreshReleases())
+        assertEquals(listOf("2", "1"), seriesRepository.releases.first()[seriesUrl])
+        series = series + (3 to "2026-03-01") + (4 to "2999-01-01")
+        assertTrue(repository.refreshTitles())
+        assertTrue(seriesRepository.refreshReleases())
+        val latest = seriesRepository.releases.first().getValue(seriesUrl)
+        assertEquals(listOf("3", "2", "1"), latest)
+        assertEquals(3, dao.getVisibleByRelationIds(seriesUrl, latest).size)
+
+        series = emptyMap()
+        seriesRepository.refreshReleases()
+        assertEquals(latest, seriesRepository.releases.first()[seriesUrl])
+    }
+
+    @Test
+    fun filmsAreDatedWhenTheServerTells() = runBlocking {
+        addAccount()
+        assertTrue(seriesRepository.refreshReleases())
+        assertEquals(null, seriesRepository.releases.first()[filmsUrl])
+
+        val today = LocalDate.now()
+        filmDates = mapOf(1 to today.minusDays(9), 2 to today.minusDays(2), 3 to today.minusYears(5))
+        assertTrue(seriesRepository.refreshReleases())
+        val latest = seriesRepository.releases.first().getValue(filmsUrl)
+        assertEquals(listOf("2", "1"), latest)
+        assertEquals(2, dao.getVisibleByRelationIds(filmsUrl, latest).size)
+        assertEquals(listOf("2", "1"), seriesRepository.releases.first()[seriesUrl])
+    }
+
+    @Test
+    fun aNewEpisodeOfAFinishedSeriesIsOffered() = runBlocking {
+        addAccount()
+        val channel = dao.getByPlaylistUrl(seriesUrl).first { it.title == "Series 1" }
+        val store = CurrentEpisodeStore(context)
+        store.finish(channel.url, FinishedSeries(seriesUrl, repository.readEpisodesOrThrow(channel).last()))
+
+        seriesRepository.followSeries()
+        assertFalse(seriesRepository.hasNewEpisode(channel))
+
+        episodes = 3
+        assertEquals(3, repository.readEpisodesOrThrow(channel).size)
+        // The daily update writes the series again, and it has to be found after that.
+        assertTrue(repository.refreshTitles())
+        seriesRepository.followSeries()
+        assertTrue(seriesRepository.hasNewEpisode(channel))
+        assertEquals("103", store[channel.url]?.id)
+        assertTrue(dao.getByPlaylistUrl(seriesUrl).first { it.title == "Series 1" }.seen > 0)
     }
 }

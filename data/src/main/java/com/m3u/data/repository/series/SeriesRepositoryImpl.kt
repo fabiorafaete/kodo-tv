@@ -52,12 +52,13 @@ internal class SeriesRepositoryImpl @Inject constructor(
         val after = playlistRepository.getAll()
             .mapNotNull { playlist ->
                 XtreamInput.decodeFromPlaylistUrlOrNull(playlist.url)
-                    ?.takeIf { it.type == DataSource.Xtream.TYPE_SERIES }
+                    ?.takeIf { it.type == DataSource.Xtream.TYPE_SERIES || it.type == DataSource.Xtream.TYPE_VOD }
                     ?.let { playlist.url to it }
             }
             .associate { (url, input) ->
                 url to try {
-                    readReleases(input)
+                    // A busy server may answer with an empty list, which must not erase the good one.
+                    readReleases(input) ?: before[url].orEmpty()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -102,21 +103,28 @@ internal class SeriesRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun readReleases(input: XtreamInput): List<String> {
+    private suspend fun readReleases(input: XtreamInput): List<String>? {
+        val isFilms = input.type == DataSource.Xtream.TYPE_VOD
         val request = Request.Builder()
             .url(
                 XtreamParser.createInfoUrl(
                     input.basicUrl,
                     input.username,
                     input.password,
-                    "action" to "get_series",
+                    "action" to if (isFilms) "get_vod_streams" else "get_series",
                 )
             )
             .build()
         return runInterruptible {
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-                readReleases(response.body.byteStream(), today = LocalDate.now().toString())
+                val today = LocalDate.now()
+                readReleases(
+                    answer = response.body.byteStream(),
+                    today = today.toString(),
+                    // Servers that only date old films have a category that tells better what is new.
+                    since = if (isFilms) today.minusYears(1).toString() else "",
+                )
             }
         }
     }

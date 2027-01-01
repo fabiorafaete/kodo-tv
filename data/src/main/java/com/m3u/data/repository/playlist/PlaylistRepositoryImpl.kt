@@ -372,7 +372,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         callback: (count: Int) -> Unit
     ): Unit = addXtream(title, basicUrl.toXtreamServer(), username, password, type, callback)
 
-    /** However an account arrives, by its login or by a link, it also gets the dates of its series. */
+    /** However an account arrives, by its login or by a link, it also gets the dates of its films and series. */
     private suspend fun addXtream(
         title: String,
         basicUrl: String,
@@ -382,7 +382,7 @@ internal class PlaylistRepositoryImpl @Inject constructor(
         callback: (count: Int) -> Unit
     ) {
         importXtream(title, basicUrl, username, password, type, callback)
-        if (type == null || type == DataSource.Xtream.TYPE_SERIES) SeriesWorker.now(workManager)
+        if (type != DataSource.Xtream.TYPE_LIVE) SeriesWorker.now(workManager)
     }
 
     override suspend fun refreshTitles(): Boolean {

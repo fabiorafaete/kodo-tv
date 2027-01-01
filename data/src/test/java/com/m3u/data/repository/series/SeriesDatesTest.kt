@@ -20,7 +20,22 @@ class SeriesDatesTest {
              {"series_id":7,"releaseDate":{"date":"2026-01-01"}}]
         """
         assertEquals(listOf("2", "6", "1"), readReleases(answer.byteInputStream(), today = "2026-12-31"))
-        assertEquals(emptyList(), readReleases("[]".byteInputStream(), today = "2026-12-31"))
+        assertNull(readReleases("[]".byteInputStream(), today = "2026-12-31"))
+    }
+
+    @Test
+    fun `only films of the last year, and none when the server does not date them`() {
+        val dated = """
+            [{"stream_id":1,"releaseDate":"2026-05-01"},
+             {"stream_id":"2","release_date":"2026-12-30","added":"1700000000"},
+             {"stream_id":3,"releaseDate":"2019-01-01"},
+             {"stream_id":4,"releaseDate":"2027-01-01"},
+             {"stream_id":5,"added":"1700000000"}]
+        """
+        fun read(answer: String) =
+            readReleases(answer.byteInputStream(), today = "2026-12-31", since = "2025-12-31")
+        assertEquals(listOf("2", "1"), read(dated))
+        assertEquals(emptyList(), read("""[{"stream_id":5,"added":"1700000000"}]"""))
     }
 
     @Test
@@ -31,7 +46,7 @@ class SeriesDatesTest {
                 """"releaseDate":"20${10 + id % 17}-0${1 + id % 9}-1${id % 10}","rating":"7","rating_5based":3.5,""" +
                 """"backdrop_path":["http:\/\/b\/$id.jpg",null],"tmdb":{"a":[1,{"b":"]}"}]},"category_ids":[1,2]}"""
         }
-        assertEquals(300, readReleases(answer.byteInputStream(), today = "2026-12-31").size)
+        assertEquals(300, readReleases(answer.byteInputStream(), today = "2026-12-31")?.size)
     }
 
     @Test

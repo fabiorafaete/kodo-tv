@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
 
 interface SeriesRepository {
     /**
-     * By the address of the playlist, the identifiers of the series that came out last, latest
+     * By the address of the playlist, the identifiers of the series or films that came out last, latest
      * first. Only of the servers that say when each one did.
      */
     val releases: Flow<Map<String, List<String>>>

@@ -129,6 +129,19 @@ class HomeReaderTest {
     }
 
     @Test
+    fun `films go by their dates first, and by the category of releases without them`() = runBlocking {
+        suspend fun read(ids: List<String>) = reader(listOf(movies))
+            .readHome(listOf(movies), emptyList(), emptyList(), emptySet(), mapOf(movies.url to ids)).rows.single()
+
+        val ids = (9 downTo 1).map { "Ação $it" }
+        val latest = read(ids)
+        assertEquals(ids.take(8), latest.channels.map { it.relationId })
+        assertNull(latest.category)
+        assertTrue(latest.isReleases)
+        listOf(emptyList(), ids.take(3)).forEach { assertEquals("Lançamentos", read(it).category) }
+    }
+
+    @Test
     fun `dubbed releases go first, and the subtitled ones only fill the row`() = runBlocking {
         val content = mapOf(
             movies to listOf("Lançamentos Legendados", "Lançamentos Dublados"),
